@@ -28,6 +28,7 @@ import 'desktop/toolbar.dart';
 import 'desktop/touch_menu.dart';
 import 'desktop/colors.dart';
 import 'desktop/windows.dart';
+import 'doc_files.dart';
 import 'engine.dart';
 import 'test_snap.dart';
 
@@ -128,10 +129,24 @@ class _DocScreenState extends State<DocScreen> {
   Map<String, dynamic> _side = {};
   List<dynamic> _menuData = [];
 
+  /// Documents other apps hand over (Open with), and Save writing back to them.
+  final _files = DocFiles();
+
+  /// The app's folder in Bramble (Settings > Sync keeps it in step with the computers').
+  String? _folder;
+
   @override
   void initState() {
     super.initState();
     _read();
+    appFolder().then((r) => _folder = r.$2);
+    _files.onIncoming = (inc) {
+      if (mounted) _openPath(inc.path, inc.name);
+    };
+    _files.onError = (m) {
+      if (mounted) _toast(m);
+    };
+    WidgetsBinding.instance.addPostFrameCallback((_) => _files.start());
     _typeHook = (t) {
       // into a focused text field (the find bar's), else the document
       final field = FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>();
@@ -248,6 +263,44 @@ class _DocScreenState extends State<DocScreen> {
     });
   }
 
+  /// File > Save: a document another app handed over goes back to it; one in the app's folder
+  /// is saved where it is; the rest where the system's picker says.
+  Future<void> _save() async {
+    final path = _status['path'] as String?;
+    final from = _files.from(path);
+    if (from != null) return _saveBack(from);
+    final folder = _folder;
+    if (path != null && folder != null && inFolder(folder, path) && writable.contains(extOf(path))) {
+      e.save(path);
+      // (the engine's "Saved <path>": the pill says it shorter)
+      e.action('msg:');
+      _toast(File(path).existsSync() ? 'Saved' : "Couldn't save");
+      return _refreshAll();
+    }
+    return _saveAs('pages');
+  }
+
+  /// A document from another app: written back when the provider lets the app write there,
+  /// otherwise saved as a copy in the app's folder (and from then on that copy is the one).
+  Future<void> _saveBack(Incoming from) async {
+    if (from.writable) {
+      e.save(from.path);
+      e.action('msg:');
+      if (File(from.path).existsSync() && await _files.writeBack(from)) {
+        _toast('Saved');
+        return _refreshAll();
+      }
+    }
+    final folder = _folder ?? (await appFolder()).$2;
+    final out = freeName(folder, stemOf(from.name), extOf(from.path) == 'docx' ? 'docx' : 'pages');
+    e.save(out);
+    e.action('msg:');
+    _files.forget(from.path);
+    _refreshAll();
+    if (!File(out).existsSync()) return _toast("Couldn't save");
+    _toast('\u201c${from.name}\u201d can\u2019t be changed from here: saved a copy in Letters\u2019 folder, \u201c${out.split('/').last}\u201d');
+  }
+
   Future<void> _saveAs(String ext, {bool export = false}) async {
     final dir = await getTemporaryDirectory();
     final title = (_status['title'] as String? ?? 'Untitled').replaceAll(RegExp(r'\.[a-z]+$'), '');
@@ -274,6 +327,7 @@ class _DocScreenState extends State<DocScreen> {
       case 'Open…':
         return _open();
       case 'Save':
+        return _save();
       case 'Save As…':
         return _saveAs('pages');
       case 'Export To > PDF…':

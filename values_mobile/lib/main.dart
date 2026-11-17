@@ -28,6 +28,7 @@ import 'desktop/toolbar.dart';
 import 'desktop/touch_menu.dart';
 import 'desktop/widgets.dart';
 import 'desktop/windows.dart';
+import 'doc_files.dart';
 import 'engine.dart';
 import 'test_snap.dart';
 
@@ -144,10 +145,24 @@ class _SheetScreenState extends State<SheetScreen> {
   Map<String, dynamic> _chrome = {};
   List<dynamic> _menuData = [];
 
+  /// Spreadsheets other apps hand over (Open with), and Save writing back to them.
+  final _files = DocFiles();
+
+  /// The app's folder in Bramble (Settings > Sync keeps it in step with the computers').
+  String? _folder;
+
   @override
   void initState() {
     super.initState();
     _read();
+    appFolder().then((r) => _folder = r.$2);
+    _files.onIncoming = (inc) {
+      if (mounted) _openFile(inc.path);
+    };
+    _files.onError = (m) {
+      if (mounted) _toast(m);
+    };
+    WidgetsBinding.instance.addPostFrameCallback((_) => _files.start());
     _typeHook = (t) {
       // into a focused text field (the cell editor's), else the sheet
       final field = FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>();
@@ -294,6 +309,50 @@ class _SheetScreenState extends State<SheetScreen> {
     _refreshAll();
   }
 
+  /// File > Save: a spreadsheet another app handed over goes back to it; one in the app's
+  /// folder is saved where it is; the rest where the system's picker says. Whether it was saved.
+  Future<bool> _save() async {
+    final path = _status['path'] as String?;
+    final from = _files.from(path);
+    if (from != null) return _saveBack(from);
+    final folder = _folder;
+    if (path != null && folder != null && inFolder(folder, path) && writable.contains(extOf(path))) {
+      final err = e.save(path);
+      // (the engine's "Saved <path>": the pill says it shorter)
+      e.action('msg:');
+      _toast(err == null ? 'Saved' : "Couldn't save: $err");
+      _refreshAll();
+      return err == null;
+    }
+    return _saveAs(_status['excel'] == true ? 'xlsx' : 'numbers');
+  }
+
+  /// A spreadsheet from another app: written back when the provider lets the app write there,
+  /// otherwise saved as a copy in the app's folder (and from then on that copy is the one).
+  Future<bool> _saveBack(Incoming from) async {
+    if (from.writable) {
+      final err = e.save(from.path);
+      e.action('msg:');
+      if (err == null && File(from.path).existsSync() && await _files.writeBack(from)) {
+        _toast('Saved');
+        _refreshAll();
+        return true;
+      }
+    }
+    final folder = _folder ?? (await appFolder()).$2;
+    final out = freeName(folder, stemOf(from.name), _status['excel'] == true ? 'xlsx' : 'numbers');
+    final err = e.save(out);
+    e.action('msg:');
+    _files.forget(from.path);
+    _refreshAll();
+    if (err != null || !File(out).existsSync()) {
+      _toast("Couldn't save${err == null ? '' : ': $err'}");
+      return false;
+    }
+    _toast('\u201c${from.name}\u201d can\u2019t be changed from here: saved a copy in Values\u2019 folder, \u201c${out.split('/').last}\u201d');
+    return true;
+  }
+
   /// Saves (or exports) to a file of the app's, then hands it to the system's file picker;
   /// true when it was saved.
   Future<bool> _saveAs(String ext, {bool export = false}) async {
@@ -355,7 +414,7 @@ class _SheetScreenState extends State<SheetScreen> {
       ),
     );
     if (choice == 'dont') return true;
-    if (choice == 'save') return _saveAs(_status['excel'] == true ? 'xlsx' : 'numbers');
+    if (choice == 'save') return _save();
     return false;
   }
 
@@ -368,7 +427,10 @@ class _SheetScreenState extends State<SheetScreen> {
     switch (cmd) {
       case 'Open…':
         return _open();
-      case 'Save' || 'Save As…' || 'Duplicate':
+      case 'Save':
+        await _save();
+        return;
+      case 'Save As…' || 'Duplicate':
         await _saveAs(_status['excel'] == true ? 'xlsx' : 'numbers');
         return;
       case 'Close' || 'Close All':

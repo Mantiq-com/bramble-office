@@ -11,7 +11,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:taskAffinity=""
             android:theme="@style/LaunchTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
@@ -25,9 +25,92 @@
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
               />
+            <!-- (a document's address isn't a page of the app: DocumentFiles takes it) -->
+            <meta-data android:name="flutter_deeplinking_enabled" android:value="false" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <!-- Open with / Always: PowerPoint (.pptx, .ppsx) and Keynote from other apps (DocumentFiles.kt);
+                 one task, so a document handed over reaches the running app (onNewIntent) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.slideshow" />
+                <data android:mimeType="application/vnd.apple.keynote" />
+                <data android:mimeType="application/x-iwork-keynote-sffkey" />
+            </intent-filter>
+            <!-- the ones Save writes back to -->
+            <intent-filter>
+                <action android:name="android.intent.action.EDIT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation" />
+                <data android:mimeType="application/vnd.apple.keynote" />
+                <data android:mimeType="application/x-iwork-keynote-sffkey" />
+            </intent-filter>
+            <!-- by name, for providers that call them application/octet-stream or zip (the dots in a path: a pattern per count) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.pptx" />
+                <data android:pathPattern=".*\\..*\\.pptx" />
+                <data android:pathPattern=".*\\..*\\..*\\.pptx" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.pptx" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.pptx" />
+                <data android:pathPattern=".*\\.ppsx" />
+                <data android:pathPattern=".*\\..*\\.ppsx" />
+                <data android:pathPattern=".*\\..*\\..*\\.ppsx" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.ppsx" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.ppsx" />
+                <data android:pathPattern=".*\\.key" />
+                <data android:pathPattern=".*\\..*\\.key" />
+                <data android:pathPattern=".*\\..*\\..*\\.key" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.key" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.key" />
+            </intent-filter>
+            <!-- by name, for ones handed over without a type -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:pathPattern=".*\\.pptx" />
+                <data android:pathPattern=".*\\..*\\.pptx" />
+                <data android:pathPattern=".*\\..*\\..*\\.pptx" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.pptx" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.pptx" />
+                <data android:pathPattern=".*\\.ppsx" />
+                <data android:pathPattern=".*\\..*\\.ppsx" />
+                <data android:pathPattern=".*\\..*\\..*\\.ppsx" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.ppsx" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.ppsx" />
+                <data android:pathPattern=".*\\.key" />
+                <data android:pathPattern=".*\\..*\\.key" />
+                <data android:pathPattern=".*\\..*\\..*\\.key" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.key" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.key" />
+            </intent-filter>
+            <!-- Share: a copy, opened (never written back) -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.slideshow" />
+                <data android:mimeType="application/vnd.apple.keynote" />
+                <data android:mimeType="application/x-iwork-keynote-sffkey" />
             </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.

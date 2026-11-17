@@ -8,6 +8,9 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.TextureRegistry
 
 class MainActivity : FlutterActivity() {
+    /** Documents other apps hand over, and Save writing back to them. */
+    private var files: DocumentFiles? = null
+
     // the slideshow's movies and sounds (kn-app showapi "movies"): Android's MediaPlayer, the
     // picture on a Flutter texture; id -> (player, texture)
     private val players = HashMap<Long, Pair<android.media.MediaPlayer, TextureRegistry.SurfaceTextureEntry?>>()
@@ -15,6 +18,7 @@ class MainActivity : FlutterActivity() {
     // web pages the app opens (Support Development…): the system's browser
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        files = DocumentFiles(this, MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.bramble.keydeck/files")).also { it.started(intent) }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.bramble.keydeck/open").setMethodCallHandler { call, result ->
             if (call.method == "url") {
                 try {
@@ -95,5 +99,12 @@ class MainActivity : FlutterActivity() {
                 result.notImplemented()
             }
         }
+    }
+
+    // (singleTask: Open with while the app runs comes here rather than to a second window)
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        files?.received(intent)
     }
 }

@@ -587,6 +587,8 @@ pub extern "C" fn lt_status() -> *mut c_char {
         Some(json!({
             "title": a.title(),
             "edited": a.doc().is_some_and(|d| d.dirty),
+            // the file Save writes (Word mode: its .docx; null: not saved yet, or imported)
+            "path": a.word.as_ref().map(|w| w.path.clone()).or_else(|| a.wb.as_ref().and_then(|w| w.doc.path.clone())).map(|p| p.to_string_lossy().into_owned()),
             "message": a.message.as_ref().map(|m| m.0.clone()),
             "canUndo": a.hist.can_undo(),
             "canRedo": a.hist.can_redo(),

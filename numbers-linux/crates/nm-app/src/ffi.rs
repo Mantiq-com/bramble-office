@@ -551,6 +551,8 @@ pub extern "C" fn vl_status() -> *mut c_char {
         Some(json!({
             "title": a.title(),
             "edited": a.doc().is_some_and(|d| d.dirty),
+            // the file Save writes (Excel mode: its .xlsx; null: not saved yet, or imported)
+            "path": a.excel.as_ref().map(|x| x.path.clone()).or_else(|| a.wb.as_ref().and_then(|w| w.doc.path.clone())).map(|p| p.to_string_lossy().into_owned()),
             "message": a.message.as_ref().map(|m| m.0.clone()),
             "canUndo": a.hist.can_undo() || a.canvas.edit.is_some(),
             "canRedo": a.hist.can_redo(),
