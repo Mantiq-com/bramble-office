@@ -750,3 +750,79 @@ fn against_rclone() {
         std::panic::resume_unwind(e);
     }
 }
+
+/// A phone's app (sync_app): only its own app's folder, nothing else of the server's.
+fn phone_sync(p: &Side, app: &str, hold: &[&str]) -> Report {
+    let hold: Vec<PathBuf> = hold.iter().map(|r| p.path(r)).collect();
+    kn_sync::sync_app(&p.cfg, app, &p.data, &p.device, &hold).unwrap_or_else(|e| panic!("{} couldn’t sync: {e}", p.device))
+}
+
+#[test]
+fn a_phone_app_syncs_only_its_own_folder() {
+    let (srv, a, phone) = two("phone-scope");
+    a.write("Letters/Report.docx", b"report");
+    a.write("Values/Budget.xlsx", b"budget");
+    a.write("loose.txt", b"top");
+    a.ok();
+    let r = phone_sync(&phone, "Letters", &[]);
+    assert_eq!((r.downloaded, r.uploaded), (1, 0), "{r:?}");
+    assert_eq!(phone.files().keys().map(String::as_str).collect::<Vec<_>>(), vec!["Letters/Report.docx"]);
+    // a new letter on the phone reaches the computer, at the same place
+    phone.write("Letters/From phone.pages", b"typed on the phone");
+    assert_eq!(phone_sync(&phone, "Letters", &[]).uploaded, 1);
+    a.ok();
+    assert_eq!(a.read("Letters/From phone.pages").unwrap(), b"typed on the phone");
+    // deleted on the phone: into the server's one trash, as a computer's delete
+    std::fs::remove_file(phone.path("Letters/Report.docx")).unwrap();
+    assert_eq!(phone_sync(&phone, "Letters", &[]).trashed_server, 1);
+    assert!(server_trash(&srv).iter().any(|k| k.ends_with("/Letters/Report.docx")), "{:?}", server_trash(&srv));
+    // the other apps' files on the server are left alone
+    assert_eq!(srv.listing(false).get("Values/Budget.xlsx").unwrap(), b"budget");
+    assert_eq!(phone_sync(&phone, "Letters", &[]).summary(), "Up to date");
+}
+
+#[test]
+fn an_open_document_is_never_replaced() {
+    let (srv, a, phone) = two("phone-hold");
+    a.write("Letters/Open.docx", b"v1");
+    a.write("Letters/Gone.docx", b"going");
+    a.ok();
+    phone_sync(&phone, "Letters", &[]);
+    // a newer version arrives while it's open on the phone: both kept
+    a.write("Letters/Open.docx", b"v2 from the computer");
+    a.ok();
+    let r = phone_sync(&phone, "Letters", &["Letters/Open.docx", "Letters/Gone.docx"]);
+    assert_eq!(r.conflicts, 1, "{r:?}");
+    assert_eq!(phone.read("Letters/Open.docx").unwrap(), b"v1");
+    let copies: Vec<_> = phone.files().into_iter().filter(|(k, _)| k.starts_with("Letters/Open (conflict from alpha ")).collect();
+    assert_eq!(copies.len(), 1, "{:?}", phone.files().keys());
+    assert_eq!(copies[0].1, b"v2 from the computer");
+    // deleted on the server while open: sent again rather than trashed under it
+    srv.remove("Letters/Gone.docx");
+    let r = phone_sync(&phone, "Letters", &["Letters/Gone.docx"]);
+    assert_eq!((r.trashed_here, r.uploaded), (0, 1), "{r:?}");
+    assert_eq!(phone.read("Letters/Gone.docx").unwrap(), b"going");
+    // closed again: the computer's next edit comes in as usual
+    a.ok();
+    a.write("Letters/Open.docx", b"v3");
+    a.ok();
+    assert_eq!(phone_sync(&phone, "Letters", &[]).downloaded, 1);
+    assert_eq!(phone.read("Letters/Open.docx").unwrap(), b"v3");
+}
+
+#[test]
+fn the_app_bridge_keeps_its_own_account() {
+    let dir = scratch("bridge");
+    // SAFETY: the only test reading the variable, set before kn-sync reads it
+    unsafe { std::env::set_var("BRAMBLE_SYNC_HOME", dir.join("cfg")) };
+    let root = dir.join("phone").join("Bramble");
+    let set = serde_json::json!({"root": root, "on": true, "url": " https://dav.example/dav ", "user": "me", "password": "pw", "folder": ""});
+    assert_eq!(kn_sync::app_call("Values", "set", &set)["ready"], true);
+    let got = kn_sync::app_call("Values", "get", &serde_json::json!({"root": root}));
+    assert_eq!((got["url"].as_str(), got["folder"].as_str(), got["on"].as_bool()), (Some("https://dav.example/dav"), Some("Bramble"), Some(true)));
+    assert_eq!(got["local"].as_str().unwrap(), root.join("Values").to_string_lossy());
+    assert!(got["presets"].as_array().is_some_and(|p| !p.is_empty()));
+    let off = kn_sync::app_call("Values", "set", &serde_json::json!({"root": root, "on": false, "url": "https://dav.example/dav", "user": "me", "password": "pw", "folder": "B"}));
+    assert_eq!(off["ready"], true);
+    assert_eq!(kn_sync::app_call("Values", "now", &serde_json::json!({"root": root}))["off"], true);
+}

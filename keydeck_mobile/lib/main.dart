@@ -31,7 +31,9 @@ import 'desktop/toolbar.dart';
 import 'desktop/touch_menu.dart';
 import 'desktop/widgets.dart';
 import 'desktop/windows.dart';
+import 'doc_files.dart';
 import 'engine.dart';
+import 'sync.dart';
 import 'remote/remote.dart';
 import 'test_snap.dart';
 
@@ -159,10 +161,32 @@ class _DocScreenState extends State<DocScreen> {
   /// The theme chooser's themes and recent presentations (shown when nothing's open).
   Map<String, dynamic>? _themes;
 
+  /// Presentations other apps hand over (Open with), and Save writing back to them.
+  final _files = DocFiles();
+
+  /// The app's folder in Bramble (Settings > Sync keeps it in step with the computers').
+  String? _folder;
+
+  /// Settings > Sync: the app's folder kept in step with the server (null until it's found).
+  SyncRunner? _sync;
+
   @override
   void initState() {
     super.initState();
     _read();
+    appFolder().then((r) async {
+      _folder = r.$2;
+      final device = await _files.device();
+      if (!mounted) return;
+      setState(() => _sync = SyncRunner(root: r.$1, device: device, open: () => _status['path'] as String?, onChanged: _synced)..start());
+    });
+    _files.onIncoming = (inc) {
+      if (mounted) _openFile(inc.path);
+    };
+    _files.onError = (m) {
+      if (mounted) _toast(m);
+    };
+    WidgetsBinding.instance.addPostFrameCallback((_) => _files.start());
     _typeHook = (t) {
       // into a focused field of a window, else the slide
       final field = FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>();
@@ -201,6 +225,20 @@ class _DocScreenState extends State<DocScreen> {
       e.key(k);
       _refreshAll();
     };
+  }
+
+  @override
+  void dispose() {
+    _sync?.dispose();
+    super.dispose();
+  }
+
+  /// A sync brought documents in or moved some: what lists them follows.
+  void _synced() {
+    if (!mounted) return;
+    // (the chooser's recent presentations read again)
+    _themes = null;
+    _refreshAll();
   }
 
   void _read() {
@@ -290,7 +328,29 @@ class _DocScreenState extends State<DocScreen> {
 
   // ---- files ----
 
+  /// File > Open…: the documents in the app's folder (Settings > Sync keeps it in step), then
+  /// Other Files… for the system's picker; straight to the picker while the folder is empty.
   Future<void> _open() async {
+    final docs = _sync?.documents() ?? const <(String, String)>[];
+    if (!Platform.isAndroid || docs.isEmpty || !mounted) return _browse();
+    final size = MediaQuery.of(context).size;
+    await showTouchMenu(context, Look(_chrome), Rect.fromLTWH(size.width / 2, DesktopMenuBar.height + 6, 0, 0), [
+      {'label': 'In Bramble \u203a $appName', 'note': true},
+      for (final (path, name) in docs.take(60)) {'label': name, 'action': 'open:$path', 'enabled': true},
+      {'separator': true},
+      {'label': 'Other Files\u2026', 'action': 'browse', 'enabled': true},
+    ], (i) {
+      final a = i['action'] as String? ?? '';
+      if (a == 'browse') {
+        _browse();
+      } else if (a.startsWith('open:')) {
+        _openFile(a.substring(5));
+      }
+    }, centered: true);
+  }
+
+  /// The system's file picker.
+  Future<void> _browse() async {
     final f = await FilePicker.pickFile(type: FileType.any);
     if (f?.path == null) return;
     await _openFile(f!.path!);
@@ -303,6 +363,52 @@ class _DocScreenState extends State<DocScreen> {
     if (!mounted) return;
     if (err != null) _toast("Couldn't open it: $err");
     _refreshAll();
+  }
+
+  /// File > Save: a presentation another app handed over goes back to it; one in the app's
+  /// folder is saved where it is; the rest where the system's picker says. Whether it was saved.
+  Future<bool> _save() async {
+    final path = _status['path'] as String?;
+    final from = _files.from(path);
+    if (from != null) return _saveBack(from);
+    final folder = _folder;
+    if (path != null && folder != null && inFolder(folder, path) && writable.contains(extOf(path))) {
+      final err = e.save(path);
+      // (the engine's "Saved <path>": the pill says it shorter)
+      e.action('msg:');
+      _toast(err == null ? 'Saved' : "Couldn't save: $err");
+      _sync?.saved(path);
+      _refreshAll();
+      return err == null;
+    }
+    return _saveAs(_status['pptx'] == true ? 'pptx' : 'key');
+  }
+
+  /// A presentation from another app: written back when the provider lets the app write there,
+  /// otherwise saved as a copy in the app's folder (and from then on that copy is the one).
+  Future<bool> _saveBack(Incoming from) async {
+    if (from.writable) {
+      final err = e.save(from.path);
+      e.action('msg:');
+      if (err == null && File(from.path).existsSync() && await _files.writeBack(from)) {
+        _toast('Saved');
+        _refreshAll();
+        return true;
+      }
+    }
+    final folder = _folder ?? (await appFolder()).$2;
+    final out = freeName(folder, stemOf(from.name), _status['pptx'] == true ? 'pptx' : 'key');
+    final err = e.save(out);
+    e.action('msg:');
+    _files.forget(from.path);
+    _refreshAll();
+    if (err != null || !File(out).existsSync()) {
+      _toast("Couldn't save${err == null ? '' : ': $err'}");
+      return false;
+    }
+    _sync?.saved(out);
+    _toast('\u201c${from.name}\u201d can\u2019t be changed from here: saved a copy in Keydeck\u2019s folder, \u201c${out.split('/').last}\u201d');
+    return true;
   }
 
   /// Saves (or exports) through the system's save picker; whether it was saved.
@@ -349,7 +455,7 @@ class _DocScreenState extends State<DocScreen> {
         e.action('tab:keep');
         e.action('tab:select:$tab');
         _refreshAll();
-        if (await _saveAs(_status['pptx'] == true ? 'pptx' : 'key')) e.action('tab:discard:$tab');
+        if (await _save()) e.action('tab:discard:$tab');
       default:
         e.action('tab:keep');
     }
@@ -375,7 +481,10 @@ class _DocScreenState extends State<DocScreen> {
         _doc.currentState?.hideKeyboard();
         await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const RemoteScreen()));
         return;
-      case 'Save' || 'Save…' || 'Save As…' || 'Duplicate':
+      case 'Save' || 'Save…':
+        await _save();
+        return;
+      case 'Save As…' || 'Duplicate':
         await _saveAs(_status['pptx'] == true ? 'pptx' : 'key');
         return;
       case 'PDF…' || 'Export To > PDF…':
@@ -759,7 +868,7 @@ class _DocScreenState extends State<DocScreen> {
                   ),
                 ]),
                 // the desktop's windows (Settings, the Content Hub, Customize Toolbar) over everything
-                Positioned.fill(child: Windows(engine: e, windows: windows, toolbarBottom: DesktopMenuBar.height + tbH, compact: compact, savedColors: _status['savedColors'] as String? ?? '', onChanged: _refreshAll)),
+                Positioned.fill(child: Windows(engine: e, windows: windows, toolbarBottom: DesktopMenuBar.height + tbH, compact: compact, savedColors: _status['savedColors'] as String? ?? '', onChanged: _refreshAll, sync: _sync)),
               ]),
             ),
           ),

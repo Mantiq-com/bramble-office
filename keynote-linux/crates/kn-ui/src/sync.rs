@@ -10,6 +10,9 @@ use std::sync::mpsc::Receiver;
 use egui::{vec2, RichText};
 use kn_sync::{Config, Report, Status};
 
+/// (for the apps' Android bridges: kn_sync::app_call)
+pub use kn_sync;
+
 use crate::theme;
 
 /// After a save into the folder, how long to wait before syncing (saves come in bursts, and kn-sync

@@ -17,15 +17,17 @@
 //!   trash move and conflict is written to `sync.log`.
 //!
 //! No UI here (kn-ui's `sync` feature draws Settings' Sync section), so the Android apps can use
-//! it through their Rust bridges.
+//! it through their Rust bridges ([`app_call`]: each syncs only its own app's folder).
 
+mod bridge;
 mod dav;
 mod engine;
 
 use std::path::{Path, PathBuf};
 
+pub use bridge::app_call;
 pub use dav::use_system_certificates;
-pub use engine::{move_folder, sync_with, Moved, Report, PACKAGES};
+pub use engine::{move_folder, sync_app, sync_with, Moved, Report, PACKAGES};
 
 /// The apps' own subfolders of the synced folder.
 pub const APP_FOLDERS: [&str; 3] = ["Letters", "Values", "Keydeck"];

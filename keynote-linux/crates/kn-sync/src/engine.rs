@@ -198,7 +198,8 @@ fn signature(p: &Path, kind: Kind) -> Option<(u64, u64)> {
     }
 }
 
-fn scan_local(root: &Path, now: f64) -> Result<BTreeMap<String, Local>> {
+/// The files under `root`'s `start` (a path in it; "" for all of it), keyed by their paths in `root`.
+fn scan_local(root: &Path, start: &str, now: f64) -> Result<BTreeMap<String, Local>> {
     fn walk(dir: &Path, rel: &str, now: f64, out: &mut BTreeMap<String, Local>) -> Result<()> {
         for e in std::fs::read_dir(dir)? {
             let e = e?;
@@ -222,7 +223,7 @@ fn scan_local(root: &Path, now: f64) -> Result<BTreeMap<String, Local>> {
         Ok(())
     }
     let mut out = BTreeMap::new();
-    walk(root, "", now, &mut out)?;
+    walk(&local_path(root, start), start, now, &mut out)?;
     Ok(out)
 }
 
@@ -356,7 +357,23 @@ fn log(data: &Path, what: &str, rel: &str) {
 /// Sync `cfg`'s folder, with the manifest, status, log and trash in `data`; `device` names this
 /// computer in conflict copies. Busy: another app on this computer is syncing.
 pub fn sync_with(cfg: &Config, data: &Path, device: &str) -> Result<Report> {
-    let r = run(cfg, data, device);
+    finish(data, run(cfg, data, device, None, &BTreeSet::new()))
+}
+
+/// One app's folder alone (the Android apps, each with only its own): `<cfg.local_folder>/<app>`
+/// with `<server folder>/<app>`, the same paths, manifest keys and server trash as a computer
+/// syncing the whole folder. `hold`: documents open in the app (paths in its folder), never
+/// replaced or moved to the trash under it: when the server has a newer version, both are kept
+/// (as when both sides changed it), and one deleted on the server is sent again.
+pub fn sync_app(cfg: &Config, app: &str, data: &Path, device: &str, hold: &[PathBuf]) -> Result<Report> {
+    let app = app.trim_matches('/');
+    let dir = cfg.local_folder.join(app);
+    let hold = hold.iter().filter_map(|p| p.strip_prefix(&dir).ok()).map(|r| join(app, &r.to_string_lossy().replace('\\', "/"))).collect();
+    finish(data, run(cfg, data, device, Some(app), &hold))
+}
+
+/// The outcome kept for Settings (a sync that found another app syncing leaves it alone).
+fn finish(data: &Path, r: Result<Report>) -> Result<Report> {
     match &r {
         Ok(rep) => Status { last_sync: Some(now_secs()), summary: rep.summary(), failed: false }.save(data),
         Err(Error::Busy) => {}
@@ -384,15 +401,27 @@ struct Run<'a> {
     authors: HashMap<String, String>,
     authors_changed: bool,
     now: f64,
+    /// files open in the app: never replaced or trashed (sync_app)
+    hold: BTreeSet<String>,
 }
 
-fn run(cfg: &Config, data: &Path, device: &str) -> Result<Report> {
+/// `scope`: one app's folder alone (sync_app); None: the whole folder.
+fn run(cfg: &Config, data: &Path, device: &str, scope: Option<&str>, hold: &BTreeSet<String>) -> Result<Report> {
     if !cfg.ready() {
         return Err(Error::Stopped("Fill in the server address and user name.".into()));
     }
     let _lock = lock(data)?;
     let manifest = manifest_path(data, cfg);
-    let base = load_manifest(&manifest);
+    let mut base = load_manifest(&manifest);
+    if let Some(s) = scope {
+        // (only this app's files are this sync's business)
+        let pre = format!("{s}/");
+        base.retain(|k, _| k.starts_with(&pre));
+    }
+    let folders: Vec<&str> = match scope {
+        Some(s) => vec![s],
+        None => APP_FOLDERS.to_vec(),
+    };
     let local = cfg.local_folder.clone();
     if !local.is_dir() {
         if !base.is_empty() {
@@ -400,22 +429,24 @@ fn run(cfg: &Config, data: &Path, device: &str) -> Result<Report> {
         }
         std::fs::create_dir_all(&local)?;
     }
-    for a in APP_FOLDERS {
+    for a in &folders {
         std::fs::create_dir_all(local.join(a))?;
     }
     let dav = Dav::new(&cfg.url, &cfg.user, &cfg.password);
     let root = cfg.remote();
-    let mut run = Run { dav, root, local, data, device, manifest, base, remote: BTreeMap::new(), report: Report::default(), made: HashSet::new(), authors: HashMap::new(), authors_changed: false, now: now_secs() };
-    match run.scan_remote()? {
+    let mut run = Run { dav, root, local, data, device, manifest, base, remote: BTreeMap::new(), report: Report::default(), made: HashSet::new(), authors: HashMap::new(), authors_changed: false, now: now_secs(), hold: hold.clone() };
+    let start = scope.unwrap_or("");
+    let top = if start.is_empty() { run.root.clone() } else { join(&run.root, start) };
+    match run.scan_remote(start)? {
         Some(r) => run.remote = r,
-        None if !run.base.is_empty() => return Err(Error::Stopped(format!("The folder “{}” is missing on the server, so nothing was synced.", run.root))),
-        None => run.dav.make_folders(&run.root)?,
+        None if !run.base.is_empty() => return Err(Error::Stopped(format!("The folder “{top}” is missing on the server, so nothing was synced."))),
+        None => run.dav.make_folders(&top)?,
     }
     run.made.insert(run.root.clone());
-    for a in APP_FOLDERS {
+    for a in &folders {
         run.ensure_folder(a)?;
     }
-    let locals = scan_local(&run.local, run.now)?;
+    let locals = scan_local(&run.local, start, run.now)?;
 
     // a side that lost every file it had last time: never taken as "delete them all"
     if run.base.len() > GUARD_FILES {
@@ -456,6 +487,8 @@ fn run(cfg: &Config, data: &Path, device: &str) -> Result<Report> {
                             }
                         }
                         (true, false) => run.upload(&rel, &l, Some(&r.etag), lh)?,
+                        // (open in the app: the server's version kept beside it)
+                        (false, true) if run.hold.contains(&rel) => run.both(&rel, &l, &r, lh)?,
                         (false, true) => run.download(&rel, Some((&l, lh)), &r)?,
                         (true, true) => run.both(&rel, &l, &r, lh)?,
                     },
@@ -465,8 +498,8 @@ fn run(cfg: &Config, data: &Path, device: &str) -> Result<Report> {
             (Some(l), None) => {
                 let lh = run.local_hash(&rel, &l, b.as_ref())?;
                 match b {
-                    // deleted on the server, unchanged here: to the local trash
-                    Some(b) if b.hash == lh => run.trash_here(&rel, &l)?,
+                    // deleted on the server, unchanged here: to the local trash (unless it's open)
+                    Some(b) if b.hash == lh && !run.hold.contains(&rel) => run.trash_here(&rel, &l)?,
                     // new here, or changed here (an edit wins over a deletion)
                     _ => run.upload(&rel, &l, None, lh)?,
                 }
@@ -509,10 +542,13 @@ impl Run<'_> {
         Ok(())
     }
 
-    fn scan_remote(&self) -> Result<Option<BTreeMap<String, Remote>>> {
-        let Some(top) = self.dav.list(&self.root)? else { return Ok(None) };
+    /// The server's files under `start` (a folder in the root; "" for all of it), keyed by
+    /// their paths in the root. None: that folder isn't there.
+    fn scan_remote(&self, start: &str) -> Result<Option<BTreeMap<String, Remote>>> {
+        let top = if start.is_empty() { self.dav.list(&self.root)? } else { self.dav.list(&self.rp(start))? };
+        let Some(top) = top else { return Ok(None) };
         let mut out = BTreeMap::new();
-        let mut stack = vec![(String::new(), top)];
+        let mut stack = vec![(start.to_string(), top)];
         while let Some((dir, entries)) = stack.pop() {
             for e in entries {
                 if skipped(&e.name) {

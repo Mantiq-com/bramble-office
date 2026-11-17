@@ -7,9 +7,13 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    /** Documents other apps hand over, and Save writing back to them. */
+    private var files: DocumentFiles? = null
+
     // web pages the app opens (Support Development…): the system's browser
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        files = DocumentFiles(this, MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.bramble.letters/files")).also { it.started(intent) }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.bramble.letters/open").setMethodCallHandler { call, result ->
             if (call.method == "url") {
                 try {
@@ -22,5 +26,12 @@ class MainActivity : FlutterActivity() {
                 result.notImplemented()
             }
         }
+    }
+
+    // (singleTask: Open with while the app runs comes here rather than to a second window)
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        files?.received(intent)
     }
 }
