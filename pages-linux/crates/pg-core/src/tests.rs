@@ -1305,3 +1305,131 @@ fn word_even_page_headers() {
     assert!(read("word/settings.xml").contains("<w:evenAndOddHeaders/>"));
     assert!(read("word/document.xml").contains(r#"w:type="even""#));
 }
+
+/// Word's bullet fonts as OnlyOffice draws them: Symbol codes (U+F0B7 as Word writes them,
+/// U+00B7 as OnlyOffice does) in Standard Symbols PS, Wingdings codes as OpenSymbol's own
+/// shapes, any other font's character as it is; and back again for a save.
+#[test]
+fn word_bullet_fonts_map_like_onlyoffice() {
+    assert_eq!(docx::word_bullet(Some("Symbol"), "\u{f0b7}"), (Some("Standard Symbols PS".into()), "\u{f0b7}".into()));
+    assert_eq!(docx::word_bullet(Some("Symbol"), "·"), (Some("Standard Symbols PS".into()), "·".into()));
+    assert_eq!(docx::word_bullet(Some("Wingdings"), "\u{f0a7}"), (Some("OpenSymbol".into()), "\u{e46f}".into()));
+    assert_eq!(docx::word_bullet(Some("Wingdings"), "§"), (Some("OpenSymbol".into()), "\u{e46f}".into()));
+    assert_eq!(docx::word_bullet(Some("Wingdings"), "\u{f0d8}"), (Some("OpenSymbol".into()), "\u{e25f}".into()));
+    assert_eq!(docx::word_bullet(Some("Wingdings"), "\u{f0fc}"), (Some("OpenSymbol".into()), "\u{e330}".into()));
+    assert_eq!(docx::word_bullet(Some("Courier New"), "o"), (Some("Courier New".into()), "o".into()));
+    assert_eq!(docx::word_bullet(Some("Arial"), "–"), (Some("Arial".into()), "–".into()));
+    assert_eq!(docx::word_bullet(None, "•"), (None, "•".into()));
+    // a save: the family as the layout names it (parse_ps_name of OpenSymbol is "Open Symbol")
+    assert_eq!(docx::word_bullet_out("Open Symbol", "\u{e46f}"), Some(("Wingdings", "§".into())));
+    assert_eq!(docx::word_bullet_out("Standard Symbols", "\u{f0b7}"), Some(("Symbol", "\u{f0b7}".into())));
+    assert_eq!(docx::word_bullet_out("Courier New", "o"), None);
+    // (an OpenSymbol character no Wingdings code stands for stays OpenSymbol's)
+    assert_eq!(docx::word_bullet_out("Open Symbol", "\u{e001}"), None);
+    // without OpenSymbol installed, its shapes come out as their Unicode ones
+    assert_eq!(kn_render::text::open_symbol_unicode('\u{e46f}'), Some('▪'));
+}
+
+/// A Word list with Word's default bullet levels (Symbol, Courier New "o", Wingdings, Symbol)
+/// and a numbered list: each level keeps its character, font and indents when read, and when
+/// saved as Word and read again (one definition per list, every numId defined).
+#[test]
+fn word_list_levels_round_trip() {
+    const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    const W: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
+    let styles = format!(
+        r#"<w:styles {W}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style></w:styles>"#
+    );
+    let lvl = |i: u32, fmt: &str, text: &str, font: Option<&str>| {
+        format!(
+            r#"<w:lvl w:ilvl="{i}"><w:start w:val="1"/><w:numFmt w:val="{fmt}"/><w:lvlText w:val="{text}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="{}" w:hanging="360"/></w:pPr>{}</w:lvl>"#,
+            720 * (i + 1),
+            font.map(|f| format!(r#"<w:rPr><w:rFonts w:ascii="{f}" w:hAnsi="{f}" w:hint="default"/></w:rPr>"#)).unwrap_or_default()
+        )
+    };
+    let numbering = format!(
+        r#"<w:numbering {W}><w:abstractNum w:abstractNumId="0">{}{}{}{}</w:abstractNum><w:abstractNum w:abstractNumId="1">{}{}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num></w:numbering>"#,
+        lvl(0, "bullet", "\u{f0b7}", Some("Symbol")),
+        lvl(1, "bullet", "o", Some("Courier New")),
+        lvl(2, "bullet", "\u{f0a7}", Some("Wingdings")),
+        lvl(3, "bullet", "\u{f0b7}", Some("Symbol")),
+        lvl(0, "decimal", "%1.", None),
+        lvl(1, "lowerLetter", "%2)", None)
+    );
+    let li = |num: u32, l: u32, t: &str| format!(r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="{l}"/><w:numId w:val="{num}"/></w:numPr></w:pPr><w:r><w:t>{t}</w:t></w:r></w:p>"#);
+    let doc = format!(
+        r#"<w:document {W}><w:body>{}{}{}{}{}{}{}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/></w:sectPr></w:body></w:document>"#,
+        li(1, 0, "One"),
+        li(1, 1, "Two"),
+        li(1, 2, "Three"),
+        li(1, 3, "Four"),
+        li(2, 0, "First"),
+        li(2, 1, "Sub"),
+        li(2, 0, "Second")
+    );
+    let settings = format!(r#"<w:settings {W}><w:defaultTabStop w:val="720"/></w:settings>"#);
+    let dir = out_dir();
+    let path = dir.join("E27-word-bullets.docx");
+    write_docx(&path, &[("word/document.xml", &doc), ("word/styles.xml", &styles), ("word/numbering.xml", &numbering), ("word/settings.xml", &settings)]);
+
+    // what Letters draws: each level's character, in its font, at Word's indents
+    let check = |p: &Pages, when: &str| {
+        let b = body::build(p.file(), p.body_storage().unwrap(), None, body::BuildCtx { word_labels: true, ..Default::default() }).unwrap();
+        let want = [("\u{f0b7}", "StandardSymbolsPS"), ("o", "CourierNew"), ("\u{e46f}", "OpenSymbol"), ("\u{f0b7}", "StandardSymbolsPS")];
+        for (i, (text, font)) in want.iter().enumerate() {
+            let para = &b.tb.paragraphs[i];
+            assert_eq!(para.label, Some(kn_model::ListLabel::Bullet(text.to_string())), "{when}: level {i} label");
+            assert_eq!(para.level as usize, i, "{when}: level {i}");
+            assert_eq!(para.runs[0].style.font_name, *font, "{when}: level {i} label font");
+            // the text keeps its own font
+            assert!(para.runs.iter().skip(1).all(|r| r.style.font_name == "Calibri"), "{when}: level {i} text font");
+            let label_x = para.left_indent + para.list_indent;
+            assert!((label_x - 18.0 * (2 * i + 1) as f32).abs() < 0.1, "{when}: level {i} label at {label_x}");
+        }
+        let labels: Vec<Option<kn_model::ListLabel>> = b.tb.paragraphs[4..7].iter().map(|p| p.label.clone()).collect();
+        assert_eq!(labels, [Some(kn_model::ListLabel::Number("1.".into())), Some(kn_model::ListLabel::Number("a)".into())), Some(kn_model::ListLabel::Number("2.".into()))], "{when}: numbers");
+    };
+    let p = docx::build(&docx::read(&path).unwrap());
+    check(&p, "read");
+
+    // saved as Word: the levels' characters, fonts and indents as Word writes them
+    let again = dir.join("E27-word-bullets-again.docx");
+    export::to_docx(&p, &again).unwrap();
+    let mut z = zip::ZipArchive::new(std::fs::File::open(&again).unwrap()).unwrap();
+    let mut num = String::new();
+    std::io::Read::read_to_string(&mut z.by_name("word/numbering.xml").unwrap(), &mut num).unwrap();
+    let mut docxml = String::new();
+    std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut docxml).unwrap();
+    let nd = roxmltree::Document::parse(&num).unwrap();
+    let abs_of = |num_id: &str| {
+        let a = nd.descendants().find(|n| n.tag_name().name() == "num" && n.attribute((W_NS, "numId")) == Some(num_id)).and_then(|n| n.children().find(|c| c.tag_name().name() == "abstractNumId")).and_then(|c| c.attribute((W_NS, "val"))).unwrap().to_string();
+        nd.descendants().find(|n| n.tag_name().name() == "abstractNum" && n.attribute((W_NS, "abstractNumId")) == Some(a.as_str())).unwrap()
+    };
+    let used: Vec<String> = roxmltree::Document::parse(&docxml).unwrap().descendants().filter(|n| n.tag_name().name() == "numId").filter_map(|n| n.attribute((W_NS, "val")).map(str::to_string)).collect();
+    let mut ids: Vec<&str> = nd.descendants().filter(|n| n.tag_name().name() == "num").filter_map(|n| n.attribute((W_NS, "numId"))).collect();
+    let n_ids = ids.len();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), n_ids, "no numId twice");
+    let mut lists = used.clone();
+    lists.sort();
+    lists.dedup();
+    assert_eq!(lists.len(), 2, "two lists: {used:?}");
+    let bullets = abs_of(&used[0]);
+    fn lv<'a, 'i>(a: roxmltree::Node<'a, 'i>, i: &str) -> roxmltree::Node<'a, 'i> {
+        a.children().find(|c| c.tag_name().name() == "lvl" && c.attribute(("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "ilvl")) == Some(i)).unwrap()
+    }
+    let val = |n: roxmltree::Node, tag: &str, at: &str| n.descendants().find(|c| c.tag_name().name() == tag).and_then(|c| c.attribute((W_NS, at))).map(str::to_string);
+    for (i, text, font, left) in [("0", "\u{f0b7}", "Symbol", "720"), ("1", "o", "Courier New", "1440"), ("2", "§", "Wingdings", "2160"), ("3", "\u{f0b7}", "Symbol", "2880")] {
+        let l = lv(bullets, i);
+        assert_eq!(val(l, "lvlText", "val").as_deref(), Some(text), "level {i} text");
+        assert_eq!(val(l, "rFonts", "ascii").as_deref(), Some(font), "level {i} font");
+        assert_eq!(val(l, "ind", "left").as_deref(), Some(left), "level {i} indent");
+        assert_eq!(val(l, "ind", "hanging").as_deref(), Some("360"), "level {i} hanging");
+    }
+    let numbered = abs_of(used.iter().find(|u| **u != used[0]).unwrap());
+    assert_eq!(val(lv(numbered, "1"), "numFmt", "val").as_deref(), Some("lowerLetter"));
+    assert!(val(lv(numbered, "0"), "rFonts", "ascii").is_none(), "numbers in the text's font");
+    // read again: the same lists
+    check(&docx::build(&docx::read(&again).unwrap()), "read again");
+}

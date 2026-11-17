@@ -280,11 +280,32 @@ fn ppr(para: &Para, style_id: &str) -> String {
         _ => "left",
     };
     x.push_str(&format!("<w:jc w:val=\"{jc}\"/>"));
-    // an empty paragraph's mark: its size and font (the empty line's height)
+    // an empty paragraph's mark: its size and font (the empty line's height); a list
+    // paragraph's: its label's size, boldness and colour in the text's font (the numbering
+    // level holds the label's own font)
     if let Some(m) = &para.mark {
         x.push_str(&format!("<w:rPr>{}</w:rPr>", rpr(m)));
+    } else if let Some(l) = para.label_style.as_ref().filter(|_| para.list.is_some()) {
+        let mut m = l.clone();
+        if let Some(r) = para.runs.iter().find(|r| !r.text.is_empty()) {
+            m.font_name = r.style.font_name.clone();
+        }
+        x.push_str(&format!("<w:rPr>{}</w:rPr>", rpr(&m)));
     }
     x
+}
+
+/// A list level's font for Word (w:rFonts in the level) and its text, from the first paragraph
+/// at that level: the label's font when it isn't the text's (a Symbol / Wingdings bullet as
+/// Word writes it).
+fn level_font(para: &Para, text: &str) -> (Option<String>, String) {
+    let Some(l) = &para.label_style else { return (None, text.to_string()) };
+    let label = family_of(&l.font_name);
+    if let Some((font, t)) = crate::docx::word_bullet_out(&label, text) {
+        return (Some(font.to_string()), t);
+    }
+    let text_font = para.runs.iter().find(|r| !r.text.is_empty()).map(|r| family_of(&r.style.font_name));
+    ((text_font.as_deref() != Some(label.as_str())).then_some(label), text.to_string())
 }
 
 // ---------------------------------------------------------------------- drawings
@@ -791,7 +812,7 @@ pub fn docx_files(p: &Pages) -> Result<Vec<(String, Vec<u8>, bool)>, String> {
         // page layout: an empty paragraph per page, a page break after each but the last
         layout_doc = true;
         paras = (0..layout.pages.len().max(1))
-            .map(|i| Para { style_name: "Body".into(), level: 0, list: None, align: Align::Left, space_before: 0.0, space_after: 0.0, line: 1.0, line_fixed: None, keep_next: false, keep_lines: false, tabs: Vec::new(), list_style: None, left: 0.0, right: 0.0, first: 0.0, brk: if i + 1 < layout.pages.len() { Some(Break::Page) } else { None }, runs: Vec::new(), objects: Vec::new(), toc: false, border: None, mark: None })
+            .map(|i| Para { style_name: "Body".into(), level: 0, list: None, align: Align::Left, space_before: 0.0, space_after: 0.0, line: 1.0, line_fixed: None, keep_next: false, keep_lines: false, tabs: Vec::new(), list_style: None, left: 0.0, right: 0.0, first: 0.0, brk: if i + 1 < layout.pages.len() { Some(Break::Page) } else { None }, runs: Vec::new(), objects: Vec::new(), toc: false, border: None, mark: None, label_style: None })
             .collect();
         anchors = vec![Vec::new(); paras.len()];
         for (pi, ids) in &page_objs {
@@ -1078,6 +1099,8 @@ pub fn docx_files(p: &Pages) -> Result<Vec<(String, Vec<u8>, bool)>, String> {
         let levels: String = (0..9)
             .map(|l| {
                 let lv = crate::edit::list_level(&p.doc, id, l);
+                // the first paragraph at this level: its indents and label font
+                let at = paras.iter().find(|q| q.list_style == Some(id) && q.level as usize == l);
                 let (fmt, text, rpr) = match lv.kind {
                     3 => {
                         let fmt = ["decimal", "upperRoman", "lowerRoman", "upperLetter", "lowerLetter"][(lv.number / 3).min(4) as usize];
@@ -1087,15 +1110,21 @@ pub fn docx_files(p: &Pages) -> Result<Vec<(String, Vec<u8>, bool)>, String> {
                             2 => format!("{body})"),
                             _ => format!("{body}."),
                         };
-                        (fmt, text, String::new())
+                        let font = at.and_then(|q| level_font(q, &text).0);
+                        (fmt, text, font)
                     }
                     _ => {
-                        let symbol = lv.string.starts_with('\u{f0b7}');
-                        let rpr = if symbol { "<w:rPr><w:rFonts w:ascii=\"Symbol\" w:hAnsi=\"Symbol\" w:hint=\"default\"/></w:rPr>".to_string() } else { String::new() };
-                        ("bullet", if lv.string.is_empty() { "•".to_string() } else { lv.string.clone() }, rpr)
+                        let string = if lv.string.is_empty() { "•".to_string() } else { lv.string.clone() };
+                        match at.map(|q| level_font(q, &string)) {
+                            Some((font, t)) => ("bullet", t, font),
+                            None => ("bullet", string, lv.string.starts_with('\u{f0b7}').then(|| "Symbol".to_string())),
+                        }
                     }
                 };
-                format!("<w:lvl w:ilvl=\"{l}\"><w:start w:val=\"1\"/><w:numFmt w:val=\"{fmt}\"/><w:lvlText w:val=\"{}\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"{}\" w:hanging=\"360\"/></w:pPr>{rpr}</w:lvl>", esc(&text), 720 * (l + 1))
+                let rpr = rpr.map(|f| format!("<w:rPr><w:rFonts w:ascii=\"{0}\" w:hAnsi=\"{0}\" w:cs=\"{0}\" w:eastAsia=\"{0}\" w:hint=\"default\"/></w:rPr>", esc(&f))).unwrap_or_default();
+                // (the paragraphs' own indents, which they write too: Word's hanging label)
+                let (left, hang) = at.map(|q| (tw(q.left), tw(-q.first).max(0))).unwrap_or((720 * (l as i64 + 1), 360));
+                format!("<w:lvl w:ilvl=\"{l}\"><w:start w:val=\"1\"/><w:numFmt w:val=\"{fmt}\"/><w:lvlText w:val=\"{}\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"{left}\" w:hanging=\"{hang}\"/></w:pPr>{rpr}</w:lvl>", esc(&text))
             })
             .collect();
         abs.push_str(&format!("<w:abstractNum w:abstractNumId=\"{n}\"><w:multiLevelType w:val=\"multilevel\"/>{levels}</w:abstractNum>"));

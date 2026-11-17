@@ -44,6 +44,9 @@ pub struct Para {
     pub border: Option<(kn_model::Color, f32, u64, f32)>,
     /// An empty paragraph's character style (Word's paragraph mark: the empty line's height).
     pub mark: Option<CharStyle>,
+    /// A list paragraph's label style (its font, size, boldness: Word's paragraph mark and
+    /// numbering level formatting).
+    pub label_style: Option<CharStyle>,
 }
 
 pub struct RunOut {
@@ -188,6 +191,8 @@ pub fn paragraphs_of(p: &Pages, storage: ObjId, layout: Option<&Layout>) -> Vec<
             toc: ex.toc.is_some(),
             border: ex.border.filter(|_| ex.border_edges != 0).map(|(c, w)| (c, w, ex.border_edges, ex.border_offset.unwrap_or(1.0))),
             mark: (para.end <= para.start).then(|| para.runs.first().map(|r| r.style.clone())).flatten(),
+            // (the first run: the label's own zero-length run in a Word document)
+            label_style: para.label.as_ref().and_then(|_| para.runs.first().map(|r| r.style.clone())),
         });
     }
     out
