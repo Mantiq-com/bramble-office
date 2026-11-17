@@ -206,6 +206,8 @@ pub struct App {
     pub look: crate::look::Look,
     pub settings: crate::settings::Settings,
     pub show_settings: bool,
+    /// the suite's synced folder (Settings > Sync; kn_ui::sync)
+    pub sync: kn_ui::sync::Sync,
     /// The document's saved window state (see [`Self::load`]).
     pub saved_views: Option<nm_core::UiState>,
     /// Where each undo / redo step was made: the sheet and selection just before it (Numbers
@@ -325,6 +327,7 @@ impl App {
             look,
             settings: crate::settings::Settings::load(),
             show_settings: false,
+            sync: kn_ui::sync::Sync::new("Values", std::env::var_os("NM_SNAP").is_some() || std::env::var_os("NM_SCRIPT").is_some()),
             saved_views: None,
             undo_where: Vec::new(),
             redo_where: Vec::new(),
@@ -381,6 +384,8 @@ impl App {
     }
 
     pub fn remember(&self, p: &Path) {
+        // (opened or saved in the synced folder: synced a little later)
+        self.sync.saved(p);
         // automated checks leave the user's list alone
         if self.automated {
             return;
@@ -479,7 +484,7 @@ impl App {
     }
 
     pub fn open_dialog(&mut self) {
-        if let Some(p) = file_dialog(|d| d.add_filter("Spreadsheets", &["numbers", "xlsx", "csv", "tsv", "txt"]).add_filter("Numbers spreadsheet", &["numbers"]).add_filter("Excel", &["xlsx", "xlsm"]).add_filter("CSV / TSV", &["csv", "tsv", "txt"]).pick_file()) {
+        if let Some(p) = doc_dialog(|d| d.add_filter("Spreadsheets", &["numbers", "xlsx", "csv", "tsv", "txt"]).add_filter("Numbers spreadsheet", &["numbers"]).add_filter("Excel", &["xlsx", "xlsm"]).add_filter("CSV / TSV", &["csv", "tsv", "txt"]).pick_file()) {
             self.open(&p);
         }
     }
@@ -491,7 +496,7 @@ impl App {
             let (mut path, compat) = (x.path.clone(), x.compat);
             // a new workbook: where to put it
             if path.as_os_str().is_empty() {
-                let Some(p) = file_dialog(|d| d.add_filter("Excel workbook", &["xlsx"]).set_file_name("Untitled.xlsx").save_file()) else { return };
+                let Some(p) = doc_dialog(|d| d.add_filter("Excel workbook", &["xlsx"]).set_file_name("Untitled.xlsx").save_file()) else { return };
                 path = p;
             }
             self.save_excel(&path, compat);
@@ -499,7 +504,7 @@ impl App {
         }
         if save_as {
             let stem = self.title().trim_end_matches(".numbers").trim_end_matches(".xlsx").to_string();
-            let Some(p) = file_dialog(|d| d.add_filter("Numbers spreadsheet", &["numbers"]).add_filter("Excel workbook", &["xlsx"]).set_file_name(format!("{stem}.numbers")).save_file()) else { return };
+            let Some(p) = doc_dialog(|d| d.add_filter("Numbers spreadsheet", &["numbers"]).add_filter("Excel workbook", &["xlsx"]).set_file_name(format!("{stem}.numbers")).save_file()) else { return };
             if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("xlsx")) {
                 let compat = self.excel.as_ref().is_some_and(|x| x.compat);
                 self.save_excel(&p, compat);
@@ -511,7 +516,7 @@ impl App {
         let Some(wb) = &mut self.wb else { return };
         let path = match (&wb.doc.path, save_as) {
             (Some(p), false) => p.clone(),
-            _ => match file_dialog(|d| d.add_filter("Numbers spreadsheet", &["numbers"]).set_file_name(format!("{}.numbers", self.untitled_name.as_deref().unwrap_or("Untitled"))).save_file()) {
+            _ => match doc_dialog(|d| d.add_filter("Numbers spreadsheet", &["numbers"]).set_file_name(format!("{}.numbers", self.untitled_name.as_deref().unwrap_or("Untitled"))).save_file()) {
                 Some(p) => p,
                 None => return,
             },
@@ -2154,6 +2159,7 @@ impl eframe::App for App {
         kn_ui::begin_frame(&ctx);
         kn_ui::scale::apply(&ctx, self.settings.ui_scale);
         kn_ui::form::set_pref(self.settings.ui_layout);
+        self.sync.tick(&ctx);
         if self.canvas.editing.is_some() || self.canvas.edit.is_some() {
             kn_ui::typing(&ctx);
         }
@@ -2572,6 +2578,12 @@ pub(crate) fn file_dialog<T>(f: impl FnOnce(kn_ui::files::FileDialog) -> Option<
         return None;
     }
     f(kn_ui::files::FileDialog::new())
+}
+
+/// [`file_dialog`] for opening and saving documents: it starts in Values' folder of the synced
+/// Bramble folder while sync is on.
+pub(crate) fn doc_dialog<T>(f: impl FnOnce(kn_ui::files::FileDialog) -> Option<T>) -> Option<T> {
+    file_dialog(|_| f(kn_ui::files::dialog()))
 }
 
 /// NM_SCRIPT="click 400 300; dclick 400 300; drag 100 100 300 100; type hello; key Enter; key ctrl+Z; wait"

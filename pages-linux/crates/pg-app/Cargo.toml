@@ -22,7 +22,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 pg-core = { path = "../pg-core" }
 kn-render = { path = "../../../keynote-linux/crates/kn-render" }
 # the suite's look (colours and colour themes, controls, liquid glass, icons, window frame)
-kn-ui = { path = "../../../keynote-linux/crates/kn-ui" }
+kn-ui = { path = "../../../keynote-linux/crates/kn-ui", features = ["sync"] }
 winit = { version = "0.30.13", default-features = false, features = ["wayland-csd-adwaita"] }
 tiny-skia = "0.12.0"
 

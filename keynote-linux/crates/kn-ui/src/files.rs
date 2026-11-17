@@ -6,3 +6,14 @@
 pub use crate::android::FileDialog;
 #[cfg(not(target_os = "android"))]
 pub use rfd::FileDialog;
+
+/// A file dialog that starts in this app's folder of the synced Bramble folder while sync is on
+/// (the `sync` feature; otherwise where the system starts it).
+pub fn dialog() -> FileDialog {
+    let d = FileDialog::new();
+    #[cfg(feature = "sync")]
+    if let Some(dir) = crate::sync::dialog_dir() {
+        return d.set_directory(dir);
+    }
+    d
+}

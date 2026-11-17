@@ -101,6 +101,8 @@ pub struct App {
     pub chart_edit: Option<crate::chartedit::ChartEdit>,
     pub settings: crate::settings::Settings,
     pub show_settings: bool,
+    /// the suite's synced folder (Settings > Sync; kn_ui::sync)
+    pub sync: kn_ui::sync::Sync,
     pub show_goto: bool,
     pub link_dialog: crate::links::LinkDialog,
     pub(crate) goto_buf: String,
@@ -284,6 +286,7 @@ impl App {
             chart_edit: None,
             settings: crate::settings::Settings::load(),
             show_settings: false,
+            sync: kn_ui::sync::Sync::new("Keydeck", std::env::var_os("KN_SNAP").is_some() || std::env::var_os("KN_CMD").is_some()),
             show_goto: false,
             link_dialog: Default::default(),
             goto_buf: String::new(),
@@ -1107,7 +1110,7 @@ impl App {
     pub fn pick_open(&mut self) {
         let (tx, rx) = channel();
         std::thread::spawn(move || {
-            let f = kn_ui::files::FileDialog::new().add_filter("Presentations", &["key", "pptx"]).add_filter("Keynote Presentation", &["key"]).add_filter("PowerPoint", &["pptx"]).set_title("Open").pick_file();
+            let f = kn_ui::files::dialog().add_filter("Presentations", &["key", "pptx"]).add_filter("Keynote Presentation", &["key"]).add_filter("PowerPoint", &["pptx"]).set_title("Open").pick_file();
             let _ = tx.send(f);
         });
         self.jobs.push(Job::PickOpen(rx));
@@ -1173,9 +1176,9 @@ impl App {
         let (tx, rx) = channel();
         std::thread::spawn(move || {
             let f = if name.to_ascii_lowercase().ends_with(".pptx") {
-                kn_ui::files::FileDialog::new().add_filter("PowerPoint", &["pptx"]).add_filter("Keynote Presentation", &["key"]).set_file_name(&name).save_file()
+                kn_ui::files::dialog().add_filter("PowerPoint", &["pptx"]).add_filter("Keynote Presentation", &["key"]).set_file_name(&name).save_file()
             } else {
-                kn_ui::files::FileDialog::new().add_filter("Keynote Presentation", &["key"]).add_filter("PowerPoint", &["pptx"]).set_file_name(&name).save_file()
+                kn_ui::files::dialog().add_filter("Keynote Presentation", &["key"]).add_filter("PowerPoint", &["pptx"]).set_file_name(&name).save_file()
             };
             let _ = tx.send(f);
         });
@@ -1204,6 +1207,7 @@ impl App {
                     doc.path = Some(p.clone());
                     doc.dirty = false;
                     self.remember_path(&p);
+                    self.sync.saved(&p);
                     self.notify(format!("Saved {} ({})", p.display(), if hybrid { "PowerPoint + Keydeck" } else { "PowerPoint" }));
                 }
                 Some(Err(e)) => self.notify(format!("Couldn't save: {e}")),
@@ -1212,7 +1216,10 @@ impl App {
             return;
         }
         match crate::textures::guarded("save", || doc.save_as(&p)) {
-            Some(Ok(())) => self.notify(format!("Saved {}", p.display())),
+            Some(Ok(())) => {
+                self.sync.saved(&p);
+                self.notify(format!("Saved {}", p.display()));
+            }
             Some(Err(e)) => self.notify(format!("Couldn't save: {e}")),
             None => self.notify("Couldn't save: internal error"),
         }
@@ -2172,6 +2179,7 @@ impl eframe::App for App {
         kn_ui::begin_frame(&ctx);
         kn_ui::scale::apply(&ctx, self.settings.ui_scale);
         kn_ui::form::set_pref(self.settings.ui_layout);
+        self.sync.tick(&ctx);
         if self.canvas.editing.is_some() {
             kn_ui::typing(&ctx);
         }

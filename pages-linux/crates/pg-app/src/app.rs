@@ -241,6 +241,8 @@ pub struct App {
     pub look: crate::look::Look,
     pub settings: crate::settings::Settings,
     pub show_settings: bool,
+    /// the suite's synced folder (Settings > Sync; kn_ui::sync)
+    pub sync: kn_ui::sync::Sync,
     /// View > Go To > Page…: the page number typed.
     pub go_to: Option<String>,
     /// File > New: the template chooser.
@@ -358,6 +360,7 @@ impl App {
             look,
             settings,
             show_settings: false,
+            sync: kn_ui::sync::Sync::new("Letters", std::env::var_os("CS_SNAP").is_some() || std::env::var_os("CS_SCRIPT").is_some()),
             go_to: None,
             chooser: false,
             opening: Vec::new(),
@@ -453,6 +456,8 @@ impl App {
     }
 
     pub fn remember(&self, p: &Path) {
+        // (opened or saved in the synced folder: synced a little later)
+        self.sync.saved(p);
         if self.automated {
             return;
         }
@@ -559,7 +564,7 @@ impl App {
     }
 
     pub fn open_dialog(&mut self) {
-        if let Some(p) = file_dialog(|d| {
+        if let Some(p) = doc_dialog(|d| {
             d.add_filter("Documents", &["pages", "docx", "rtf", "txt", "md", "html"])
                 .add_filter("Pages document", &["pages"])
                 .add_filter("Word document", &["docx"])
@@ -596,7 +601,7 @@ impl App {
             (Some(p), false) => p.clone(),
             _ => {
                 let stem = self.untitled_name.clone().or_else(|| self.word.as_ref().and_then(|wm| wm.path.file_stem()).map(|s| s.to_string_lossy().into_owned())).unwrap_or_else(|| "Untitled".into());
-                match file_dialog(|d| d.add_filter("Pages document", &["pages"]).add_filter("Word document", &["docx"]).set_file_name(format!("{stem}.pages")).save_file()) {
+                match doc_dialog(|d| d.add_filter("Pages document", &["pages"]).add_filter("Word document", &["docx"]).set_file_name(format!("{stem}.pages")).save_file()) {
                     Some(p) => p,
                     None => return,
                 }
@@ -1039,6 +1044,7 @@ impl eframe::App for App {
         kn_ui::begin_frame(&ctx);
         kn_ui::scale::apply(&ctx, self.settings.ui_scale);
         kn_ui::form::set_pref(self.settings.ui_layout);
+        self.sync.tick(&ctx);
         if self.cursor.is_some() && !self.chooser {
             kn_ui::typing(&ctx);
         }
@@ -1369,6 +1375,12 @@ pub(crate) fn file_dialog<T>(f: impl FnOnce(kn_ui::files::FileDialog) -> Option<
         return None;
     }
     f(kn_ui::files::FileDialog::new())
+}
+
+/// [`file_dialog`] for opening and saving documents: it starts in Letters' folder of the synced
+/// Bramble folder while sync is on.
+pub(crate) fn doc_dialog<T>(f: impl FnOnce(kn_ui::files::FileDialog) -> Option<T>) -> Option<T> {
+    file_dialog(|_| f(kn_ui::files::dialog()))
 }
 
 /// CS_SCRIPT="click 400 300; dclick 400 300; drag 100 100 300 100; type hello; key Enter; key ctrl+Z; wait"

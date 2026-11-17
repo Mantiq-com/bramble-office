@@ -21,6 +21,11 @@ zip = "9.0.5"
 # the patched winit (vendor/): Wayland client-side shadow margins for the window frame
 winit = { version = "0.30.13", default-features = false, features = ["x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita"] }
 ureq = "3.5.0"
+# Settings' Sync section and the synced folder's worker (the `sync` feature: Letters, Values, Keydeck)
+kn-sync = { path = "../kn-sync", optional = true }
+
+[features]
+sync = ["dep:kn-sync"]
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 window-vibrancy = "0.6"
