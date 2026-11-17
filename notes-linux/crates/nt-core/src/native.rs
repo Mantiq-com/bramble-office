@@ -232,12 +232,15 @@ pub struct Refresh {
     pub read: usize,
     /// notes written out (changed in the index since)
     pub written: usize,
-    pub erased: usize,
+    /// notes whose file came as a tombstone (deleted elsewhere): moved to Recently Deleted, never
+    /// erased here
+    pub trashed: usize,
     pub folders: bool,
 }
 
 /// Bring the index and the files in step: notes whose files changed since (sync, another app) are
-/// read in, notes the index changed since are written out, tombstones erase.
+/// read in, notes the index changed since are written out, a tombstone puts its note in Recently
+/// Deleted (an erase only ever happens on the user's word here, or the 30-day clean-up).
 pub(crate) fn reconcile(store: &mut Store) -> Result<Refresh> {
     let Some(root) = store.native_root() else { return Ok(Refresh::default()) };
     let mut rep = Refresh::default();
@@ -258,7 +261,7 @@ pub(crate) fn reconcile(store: &mut Store) -> Result<Refresh> {
         let scratch = root.join("index").join(".incoming");
         let _ = std::fs::remove_dir_all(&scratch);
         let mut incoming = Vec::new();
-        let mut erase = Vec::new();
+        let mut trash = Vec::new();
         for (id, (path, s, t)) in &files {
             let known = native.manifest.notes.get(id);
             if known.is_some_and(|k| (k.0, k.1) == (*s, *t)) {
@@ -267,7 +270,7 @@ pub(crate) fn reconcile(store: &mut Store) -> Result<Refresh> {
             let Some(j) = std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { continue };
             if j["deleted"].as_bool() == Some(true) {
                 if keys.contains_key(id) {
-                    erase.push(id.clone());
+                    trash.push(id.clone());
                 }
                 native.manifest.notes.insert(id.clone(), (*s, *t, "deleted".into()));
                 continue;
@@ -275,9 +278,10 @@ pub(crate) fn reconcile(store: &mut Store) -> Result<Refresh> {
             incoming.push(sync::note_of(&j, &from_files(&root, &scratch))?);
             native.manifest.notes.insert(id.clone(), (*s, *t, String::new()));
         }
-        for id in &erase {
-            store.erase_note(id)?;
-            rep.erased += 1;
+        for id in &trash {
+            if store.trash_from_remote(id, "library file")? {
+                rep.trashed += 1;
+            }
         }
         if !incoming.is_empty() {
             rep.read = incoming.len();
@@ -302,10 +306,11 @@ pub(crate) fn reconcile(store: &mut Store) -> Result<Refresh> {
         }
         // notes erased in the index while their files stayed: tombstones, but only for a note
         // deleted for good here; a note the index merely lost is read again from its file
-        let erased = store.erased_ids();
+        let erased = store.gone_for_good();
         for id in native.manifest.notes.iter().filter(|(id, v)| v.2 != "deleted" && !keys.contains_key(*id)).map(|(id, _)| id.clone()).collect::<Vec<_>>() {
             if erased.contains(&id) {
                 native.tombstone(&id)?;
+                crate::store::log_event(store.index_folder(), "tombstone written to the note's file (on open)", &id);
                 rep.written += 1;
             } else {
                 native.manifest.notes.remove(&id);
@@ -539,7 +544,7 @@ fn backup_db(from: &Path, to: &Path) -> Result<()> {
 }
 
 /// Days since 1970 -> (year, month, day).
-fn civil(z: i64) -> (i64, u32, u32) {
+pub(crate) fn civil(z: i64) -> (i64, u32, u32) {
     let z = z + 719468;
     let era = z.div_euclid(146097);
     let doe = z - era * 146097;

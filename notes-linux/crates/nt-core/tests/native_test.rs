@@ -172,7 +172,9 @@ fn a_note_file_changed_outside_is_read_in() {
     }
     let mut sa = Store::open_library(&a).unwrap();
     assert!(sa.note(&ids[1]).unwrap().body.text().contains("tea"));
-    assert!(sa.note(&ids[3]).is_err());
+    // erased there: never erased here, it stays in Recently Deleted (it was there already)
+    assert!(sa.note(&ids[3]).unwrap().deleted);
+    assert!(sa.erased_ids().is_empty() && sa.remote_deleted().contains_key(&ids[3]));
     assert!(sa.note(&made.id).unwrap().body.text().contains("made on b"));
     assert_eq!(sa.refresh().unwrap(), native::Refresh::default());
 }
@@ -398,4 +400,45 @@ fn a_note_the_index_lost_is_read_again_not_deleted() {
     st.erase_note(&ids[0]).unwrap();
     let t: serde_json::Value = serde_json::from_slice(&std::fs::read(lib.join(format!("notes/{}.json", ids[0]))).unwrap()).unwrap();
     assert_eq!(t["deleted"], true);
+}
+
+#[test]
+fn a_synced_edit_never_turns_the_note_file_into_a_tombstone() {
+    // (the incident: a sync worker's Store replaced a note edited on the phone; its old row's
+    // removal wrote a tombstone into notes/<id>.json after the new copy, about half the time, and
+    // the window's Store then read that tombstone in and erased the note for good)
+    let dir = common::scratch("native-synced-edit");
+    let lib = dir.join("Bramble Notes");
+    let mut ui = Store::open_library(&lib).unwrap();
+    let ids: Vec<String> = (0..24)
+        .map(|i| {
+            let mut b = Body::from_lines(&format!("Note {i}"), &["first version"]);
+            ui.create_note(None, &mut b).unwrap().id
+        })
+        .collect();
+    // the sync worker: its own Store on the same library, bringing in the other device's edits
+    let mut worker = Store::open(&lib).unwrap();
+    let edited: Vec<Note> = ids
+        .iter()
+        .map(|id| {
+            let mut n = worker.note(id).unwrap();
+            n.body = Body::from_lines(&n.title, &["edited on the phone"]);
+            n.modified += 10.0;
+            n
+        })
+        .collect();
+    worker.put_synced_notes(&edited).unwrap();
+    drop(worker);
+    let tombstoned: Vec<&String> = ids
+        .iter()
+        .filter(|id| serde_json::from_slice::<serde_json::Value>(&std::fs::read(lib.join(format!("notes/{id}.json"))).unwrap()).unwrap()["deleted"] == true)
+        .collect();
+    // the window reads the worker's changes in: every note still there, edited
+    let r = ui.refresh().unwrap();
+    assert_eq!(r.trashed, 0, "{r:?}");
+    for id in &ids {
+        assert!(ui.note(id).unwrap().body.text().contains("edited on the phone"), "{id} lost");
+    }
+    assert!(ui.erased_ids().is_empty());
+    assert!(tombstoned.is_empty(), "files turned into tombstones: {tombstoned:?}");
 }

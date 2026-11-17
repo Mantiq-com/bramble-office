@@ -564,3 +564,67 @@ fn trash_purge_and_attachments_browser() {
     assert!(st.note(&ids[0]).is_err() && st.note(&ids[1]).is_ok() && !file.exists());
     assert_eq!(st.purge_trash(30.0).unwrap(), 0);
 }
+
+#[test]
+fn the_purge_only_touches_recently_deleted() {
+    let dir = common::scratch("store-purge-only-trash");
+    let mut st = Store::open(&dir).unwrap();
+    let mk = |st: &mut Store, t: &str| {
+        let mut b = Body::from_lines(t, &["text"]);
+        st.create_note(None, &mut b).unwrap().id
+    };
+    let (live, mine, theirs, odd) = (mk(&mut st, "Live"), mk(&mut st, "Mine"), mk(&mut st, "Theirs"), mk(&mut st, "Odd dates"));
+    st.delete_note(&mine).unwrap();
+    assert!(st.trash_from_remote(&theirs, "sync").unwrap());
+    let db = rusqlite::Connection::open(dir.join("NoteStore.sqlite")).unwrap();
+    // every one 40 days old; the live ones' folder dates also in other units (unix seconds, 0, negative)
+    db.execute("UPDATE ZICCLOUDSYNCINGOBJECT SET ZFOLDERMODIFICATIONDATE = ZFOLDERMODIFICATIONDATE - 40 * 86400, ZCREATIONDATE3 = ZCREATIONDATE3 - 40 * 86400 WHERE ZIDENTIFIER IN (?1, ?2, ?3)", [&live, &mine, &theirs]).unwrap();
+    db.execute("UPDATE ZICCLOUDSYNCINGOBJECT SET ZFOLDERMODIFICATIONDATE = -1e9 WHERE ZIDENTIFIER = ?1", [&odd]).unwrap();
+    drop(db);
+    assert_eq!(st.purge_trash(30.0).unwrap(), 2);
+    assert!(st.note(&live).is_ok() && st.note(&odd).is_ok());
+    assert!(st.note(&mine).is_err() && st.note(&theirs).is_err());
+    // deleted here: listed (the other devices learn it); deleted elsewhere: not this device's deletion
+    let erased = st.erased_ids();
+    assert!(erased.contains(&mine) && !erased.contains(&theirs));
+    assert_eq!(st.remote_deleted().get(&theirs).map(|v| v.1), Some(true));
+    // a last-resort copy of each, and a log line each
+    for id in [&mine, &theirs] {
+        assert!(dir.join(format!("erased-keep/{id}.json")).is_file());
+    }
+    let log = std::fs::read_to_string(dir.join("erase-log.txt")).unwrap();
+    assert_eq!(log.matches("erase (30-day purge)").count(), 2, "{log}");
+    assert!(!log.contains("text") && !log.contains("Mine"));
+}
+
+#[test]
+fn only_a_new_note_left_empty_is_thrown_away() {
+    let dir = common::scratch("store-discard-empty");
+    let mut st = Store::open(&dir).unwrap();
+    let empty = || Body { paragraphs: vec![Paragraph::plain(ParaStyle::Title, "")] };
+    // new and left empty: gone
+    let n = st.create_note(None, &mut empty()).unwrap();
+    assert!(st.discard_if_empty(&n.id).unwrap());
+    assert!(st.note(&n.id).is_err());
+    assert!(std::fs::read_to_string(dir.join("erase-log.txt")).unwrap().contains("erase (empty new note)"));
+    // typed in, then emptied: kept (it had content)
+    let t = st.create_note(None, &mut empty()).unwrap();
+    st.update_note(&t.id, &mut Body::from_lines("Hello", &[])).unwrap();
+    st.update_note(&t.id, &mut empty()).unwrap();
+    assert!(!st.discard_if_empty(&t.id).unwrap());
+    // a note with text, or pinned: kept
+    let f = st.create_note(None, &mut Body::from_lines("Full", &["of words"])).unwrap();
+    assert!(!st.discard_if_empty(&f.id).unwrap());
+    let p = st.create_note(None, &mut empty()).unwrap();
+    st.set_pinned(&p.id, true).unwrap();
+    assert!(!st.discard_if_empty(&p.id).unwrap());
+    // an empty note from before (another session, or another device): kept
+    let old = st.create_note(None, &mut empty()).unwrap();
+    drop(st);
+    let mut st = Store::open(&dir).unwrap();
+    assert!(!st.discard_if_empty(&old.id).unwrap());
+    assert!(!st.discard_if_empty(&f.id).unwrap());
+    for id in [&t.id, &f.id, &p.id, &old.id] {
+        assert!(st.note(id).is_ok());
+    }
+}

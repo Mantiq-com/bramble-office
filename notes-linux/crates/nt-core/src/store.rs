@@ -92,6 +92,54 @@ pub struct Store {
     dirty: Option<std::sync::Arc<std::sync::Mutex<Vec<(bool, i64)>>>>,
     /// what converting an old library did, or why it failed (then this is the old library)
     migration: Option<std::result::Result<native::Migration, String>>,
+    /// notes created by this Store that have never had content (by pk): the only ones
+    /// [`Store::discard_if_empty`] may throw away
+    fresh: std::cell::RefCell<HashSet<i64>>,
+}
+
+/// Where a permanent erase came from (index/erase-log.txt says it for every one).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EraseSource {
+    /// the user confirmed Delete in Recently Deleted, or Empty Recently Deleted, on this device
+    Confirmed,
+    /// Recently Deleted's 30-day clean-up (only notes in Recently Deleted)
+    Purge,
+    /// a new note left empty: created here this session and never had content
+    EmptyNew,
+}
+
+impl EraseSource {
+    fn label(self) -> &'static str {
+        match self {
+            EraseSource::Confirmed => "confirmed",
+            EraseSource::Purge => "30-day purge",
+            EraseSource::EmptyNew => "empty new note",
+        }
+    }
+}
+
+/// How long index/erased-keep keeps an erased note's last JSON (and Recently Deleted its notes).
+pub const KEEP_DAYS: f64 = 30.0;
+
+/// One line in `<index>/erase-log.txt`: the time (UTC), what happened, and the note's id prefix
+/// (never its content), so a note that went missing can be traced.
+pub(crate) fn log_event(index: &Path, what: &str, id: &str) {
+    let now = now_unix();
+    let secs = now.floor() as i64;
+    let (y, m, d) = native::civil(secs.div_euclid(86400));
+    let t = secs.rem_euclid(86400);
+    let line = format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}Z  {what}  {}  (pid {})\n",
+        t / 3600,
+        t / 60 % 60,
+        t % 60,
+        id.get(..8).unwrap_or(id),
+        std::process::id()
+    );
+    let _ = std::fs::create_dir_all(index);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(index.join("erase-log.txt")) {
+        let _ = std::io::Write::write_all(&mut f, line.as_bytes());
+    }
 }
 
 /// Debug builds: a store call that takes longer than a frame (16 ms) says so on stderr, so the
@@ -158,6 +206,11 @@ pub fn standard_dir() -> PathBuf {
         return PathBuf::from(x).join("bramble-notes");
     }
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share/bramble-notes")
+}
+
+/// Whether a body has anything in it: text (not just spaces) or an attachment.
+fn has_content(b: &Body) -> bool {
+    b.paragraphs.iter().flat_map(|p| &p.spans).any(|s| s.token.is_some() || !s.text.replace('\u{FFFC}', "").trim().is_empty())
 }
 
 fn to_core(unix: f64) -> f64 {
@@ -305,7 +358,7 @@ impl Store {
         if !ents.contains_key("ICNote") {
             return Err(Error::Format(format!("{} is not a Notes store", path.display())));
         }
-        let mut s = Store { conn, dir: dir.to_path_buf(), ents, account_pk: 0, unused: Default::default(), cache: Default::default(), schema: Default::default(), search: Default::default(), root: dir.to_path_buf(), native: Default::default(), dirty: None, migration: None };
+        let mut s = Store { conn, dir: dir.to_path_buf(), ents, account_pk: 0, unused: Default::default(), cache: Default::default(), schema: Default::default(), search: Default::default(), root: dir.to_path_buf(), native: Default::default(), dirty: None, migration: None, fresh: Default::default() };
         s.ensure_account()?;
         s.unwrap_account_folders()?;
         // (Notes' schema indexes ZIDENTIFIER, Z_ENT and every relationship already)
@@ -499,6 +552,8 @@ impl Store {
                     _ => {}
                 }
             }
+            let mut gone = Vec::new();
+            let mut written: HashSet<String> = HashSet::new();
             for pk in notes {
                 let row: Option<(String, Option<i64>)> = self
                     .conn
@@ -508,14 +563,30 @@ impl Store {
                     Some((id, gone)) if gone.unwrap_or(0) == 0 => {
                         let key = self.change_key(&id)?;
                         nat.export(self, &id, &key)?;
-                        nat.known.insert(pk, id);
+                        nat.known.insert(pk, id.clone());
+                        written.insert(id);
                     }
                     _ => {
                         if let Some(id) = nat.known.remove(&pk) {
-                            nat.tombstone(&id)?;
+                            gone.push(id);
                         }
                     }
                 }
+            }
+            // a row gone is a tombstone only when its note is gone: a note replaced by sync (its
+            // rows written again under a new pk) is still here, and its file stays the note
+            for id in gone {
+                if written.contains(&id) {
+                    continue;
+                }
+                if let Some(pk) = self.live_pk(&id)? {
+                    let key = self.change_key(&id)?;
+                    nat.export(self, &id, &key)?;
+                    nat.known.insert(pk, id);
+                    continue;
+                }
+                nat.tombstone(&id)?;
+                log_event(&self.dir, "tombstone written to the note's file", &id);
             }
             if meta {
                 nat.write_library(self)?;
@@ -782,8 +853,9 @@ impl Store {
                 st.query_map(params![self.ent("ICNote"), trash, before], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?
             };
             for id in &ids {
-                self.erase_note(id)?;
+                self.erase_with(id, EraseSource::Purge)?;
             }
+            self.forget_old_kept(days);
             Ok(ids.len())
         })();
         self.mirror()?;
@@ -1169,6 +1241,18 @@ impl Store {
         r
     }
 
+    /// The note's row, when it's in the index (not marked deleted).
+    fn live_pk(&self, id: &str) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT Z_PK FROM ZICCLOUDSYNCINGOBJECT WHERE Z_ENT = ?1 AND ZIDENTIFIER = ?2 AND IFNULL(ZMARKEDFORDELETION, 0) = 0",
+                params![self.ent("ICNote"), id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     fn delete_object_row(&self, pk: i64) -> Result<()> {
         self.conn.execute("DELETE FROM ZICCLOUDSTATE WHERE Z_PK = (SELECT ZCLOUDSTATE FROM ZICCLOUDSYNCINGOBJECT WHERE Z_PK = ?1)", [pk])?;
         self.conn.execute("DELETE FROM ZICCLOUDSYNCINGOBJECT WHERE Z_PK = ?1", [pk])?;
@@ -1184,8 +1268,11 @@ impl Store {
             let _slow = Slow::new("create_note");
             let id = pb::new_uuid();
             let tx = self.conn.unchecked_transaction()?;
-            self.create_note_with(&id, folder.unwrap_or(DEFAULT_FOLDER), body, None, None)?;
+            let pk = self.create_note_with(&id, folder.unwrap_or(DEFAULT_FOLDER), body, None, None)?;
             tx.commit()?;
+            if !has_content(body) {
+                self.fresh.borrow_mut().insert(pk);
+            }
             self.note(&id)
         })();
         self.mirror()?;
@@ -1318,6 +1405,9 @@ impl Store {
     }
 
     fn write_body(&self, pk: i64, body: &mut Body, modified: Option<f64>, purge: bool) -> Result<()> {
+        if has_content(body) {
+            self.fresh.borrow_mut().remove(&pk);
+        }
         body::assign_ids(body);
         for t in body.tokens_mut() {
             if t.id.is_empty() {
@@ -1497,16 +1587,18 @@ impl Store {
     pub fn recover_note(&mut self, id: &str, folder: Option<&str>) -> Result<()> {
         let r = (|| -> Result<()> {
             let _slow = Slow::new("recover_note");
+            self.forget_remote_deleted(id);
             self.move_note(id, folder.unwrap_or(DEFAULT_FOLDER))
         })();
         self.mirror()?;
         r
     }
 
-    /// The notes deleted for good here (emptied from Recently Deleted, or a deletion from
-    /// another device carried out): `erased.json` in the index folder. Sync and the library files
-    /// only ever delete a note everywhere when it's listed here, so a note merely missing (an
-    /// incomplete server listing, an index that lost a row) is never deleted.
+    /// The notes deleted for good on this device by the user (Delete in Recently Deleted, Empty, or
+    /// the 30-day clean-up of a note deleted here, or a new note left empty): `erased.json` in the
+    /// index folder. Sync and the library files only ever send a deletion for a note listed here,
+    /// so a note merely missing (an incomplete server listing, an index that lost a row) is never
+    /// deleted, and a deletion that came from another device is never sent back as this one's.
     pub fn erased_ids(&self) -> HashSet<String> {
         std::fs::read(self.dir.join("erased.json")).ok().and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()).map(|v| v.into_iter().collect()).unwrap_or_default()
     }
@@ -1525,13 +1617,106 @@ impl Store {
         }
     }
 
-    /// Delete for good: the note, its body, attachments, inline tokens and media files.
+    fn forget_erased<'a>(&self, ids: impl Iterator<Item = &'a str>) {
+        let mut all = self.erased_ids();
+        let before = all.len();
+        for id in ids {
+            all.remove(id);
+        }
+        if all.len() != before {
+            let mut v: Vec<String> = all.into_iter().collect();
+            v.sort();
+            let _ = native::write_atomic(&self.dir.join("erased.json"), &serde_json::to_vec(&v).unwrap_or_default());
+        }
+    }
+
+    /// Notes another device deleted (a tombstone came in), put in Recently Deleted here:
+    /// `remote-deleted.json` in the index folder, id -> {"at": when, "purged": erased since by the
+    /// 30-day clean-up}.
+    pub fn remote_deleted(&self) -> HashMap<String, (f64, bool)> {
+        let j: serde_json::Value = std::fs::read(self.dir.join("remote-deleted.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        j.as_object().into_iter().flatten().map(|(id, v)| (id.clone(), (v["at"].as_f64().unwrap_or(0.0), v["purged"].as_bool().unwrap_or(false)))).collect()
+    }
+
+    fn write_remote_deleted(&self, m: &HashMap<String, (f64, bool)>) {
+        let j: serde_json::Map<String, serde_json::Value> = m.iter().map(|(id, (at, p))| (id.clone(), serde_json::json!({"at": at, "purged": p}))).collect();
+        let path = self.dir.join("remote-deleted.json");
+        let _ = native::write_atomic(&path, serde_json::Value::Object(j).to_string().as_bytes());
+    }
+
+    fn forget_remote_deleted(&self, id: &str) {
+        let mut m = self.remote_deleted();
+        if m.remove(id).is_some() {
+            self.write_remote_deleted(&m);
+        }
+    }
+
+    /// The notes gone for good here that the files and the server may be told about: erased by
+    /// the user here, or deleted on another device and since cleaned out of Recently Deleted.
+    pub(crate) fn gone_for_good(&self) -> HashSet<String> {
+        let mut ids = self.erased_ids();
+        ids.extend(self.remote_deleted().into_iter().filter(|(_, (_, purged))| *purged).map(|(id, _)| id));
+        ids
+    }
+
+    /// The index folder (erase-log.txt, erased.json, erased-keep/ are kept there, never synced).
+    pub(crate) fn index_folder(&self) -> &Path {
+        &self.dir
+    }
+
+    /// A deletion that came from elsewhere (a tombstone from sync, or in the library's files):
+    /// never an erase. A note that's here goes to Recently Deleted (kept the usual 30 days, can be
+    /// recovered) and is remembered as deleted elsewhere. Returns whether it moved.
+    pub fn trash_from_remote(&mut self, id: &str, from: &str) -> Result<bool> {
+        let r = (|| -> Result<bool> {
+            let _slow = Slow::new("trash_from_remote");
+            let Some(pk) = self.live_pk(id)? else {
+                log_event(&self.dir, &format!("tombstone received ({from}), note not here"), id);
+                return Ok(false);
+            };
+            let trash = self.pk_of("ICFolder", TRASH_FOLDER)?;
+            let folder: Option<i64> = self.conn.query_row("SELECT ZFOLDER FROM ZICCLOUDSYNCINGOBJECT WHERE Z_PK = ?1", [pk], |r| r.get(0))?;
+            let mut m = self.remote_deleted();
+            m.insert(id.to_string(), (now_unix(), false));
+            self.write_remote_deleted(&m);
+            if folder == Some(trash) {
+                log_event(&self.dir, &format!("tombstone received ({from}), already in Recently Deleted: kept there"), id);
+                return Ok(false);
+            }
+            self.move_note(id, TRASH_FOLDER)?;
+            log_event(&self.dir, &format!("tombstone received ({from}): moved to Recently Deleted, not erased"), id);
+            Ok(true)
+        })();
+        self.mirror()?;
+        r
+    }
+
+    /// Delete for good, as the user confirmed it (Delete in Recently Deleted): the note, its body,
+    /// attachments, inline tokens and media files.
     pub fn erase_note(&mut self, id: &str) -> Result<()> {
-        self.record_erased(id);
+        self.erase_with(id, EraseSource::Confirmed)
+    }
+
+    /// Delete for good. Its last JSON is kept in index/erased-keep for 30 days first, and the erase
+    /// is logged. Only the user's own deletions here are listed in erased.json (sent as tombstones).
+    pub fn erase_with(&mut self, id: &str, source: EraseSource) -> Result<()> {
+        self.keep_before_erase(id);
+        let remote = self.remote_deleted();
+        match (source, remote.get(id)) {
+            // deleted on another device and cleaned out of Recently Deleted here: not this device's deletion
+            (EraseSource::Purge, Some((at, _))) => {
+                let mut m = remote.clone();
+                m.insert(id.to_string(), (*at, true));
+                self.write_remote_deleted(&m);
+            }
+            _ => self.record_erased(id),
+        }
+        log_event(&self.dir, &format!("erase ({})", source.label()), id);
         let r = (|| -> Result<()> {
             let _slow = Slow::new("erase_note");
             let tx = self.conn.unchecked_transaction()?;
             let pk = self.pk_of("ICNote", id)?;
+            self.fresh.borrow_mut().remove(&pk);
             let files = self.erase_rows(pk)?;
             tx.commit()?;
             for f in files {
@@ -1541,6 +1726,53 @@ impl Store {
         })();
         self.mirror()?;
         r
+    }
+
+    /// The note as the files and sync have it, into index/erased-keep/<id>.json (this device only,
+    /// never synced): a last resort for 30 days.
+    fn keep_before_erase(&self, id: &str) {
+        let Ok(n) = self.note(id) else { return };
+        let (j, _) = crate::sync::note_json(&n);
+        let dir = self.dir.join("erased-keep");
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = crate::sync::write_private(&dir.join(format!("{id}.json")), j.to_string().as_bytes());
+    }
+
+    /// erased-keep files older than `days`, removed.
+    fn forget_old_kept(&self, days: f64) {
+        let Some(before) = std::time::SystemTime::now().checked_sub(std::time::Duration::from_secs_f64(days.max(0.0) * 86400.0)) else { return };
+        for e in std::fs::read_dir(self.dir.join("erased-keep")).into_iter().flatten().flatten() {
+            if e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t < before) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+
+    /// Apple Notes' way with a new note left empty: thrown away. Only a note this Store created
+    /// (this session) that has never had any content: no text, attachments, tags, lock or pin.
+    /// Returns whether it was.
+    pub fn discard_if_empty(&mut self, id: &str) -> Result<bool> {
+        let Some(pk) = self.live_pk(id)? else { return Ok(false) };
+        if !self.fresh.borrow().contains(&pk) {
+            return Ok(false);
+        }
+        let (title, snippet, pinned, locked): (Option<String>, Option<String>, Option<i64>, Option<i64>) =
+            self.conn.query_row("SELECT ZTITLE1, ZSNIPPET, ZISPINNED, ZISPASSWORDPROTECTED FROM ZICCLOUDSYNCINGOBJECT WHERE Z_PK = ?1", [pk], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        let attached: i64 = self.conn.query_row("SELECT COUNT(*) FROM ZICCLOUDSYNCINGOBJECT WHERE ZNOTE = ?1 OR ZNOTE1 = ?1", [pk], |r| r.get(0))?;
+        let n = self.note(id)?;
+        let empty = title.unwrap_or_default().trim().is_empty()
+            && snippet.unwrap_or_default().trim().is_empty()
+            && pinned.unwrap_or(0) == 0
+            && locked.unwrap_or(0) == 0
+            && attached == 0
+            && n.attachments.is_empty()
+            && !has_content(&n.body);
+        if !empty {
+            self.fresh.borrow_mut().remove(&pk);
+            return Ok(false);
+        }
+        self.erase_with(id, EraseSource::EmptyNew)?;
+        Ok(true)
     }
 
     /// A note's rows gone (no transaction of its own); returns its files, to remove after commit.
@@ -1600,6 +1832,8 @@ impl Store {
                         let _ = std::fs::remove_dir_all(old);
                     }
                     self.cache.borrow_mut().clear();
+                    // a note erased here that came back (recovered on another device): here again
+                    self.forget_erased(notes.iter().map(|n| n.id.as_str()));
                     Ok(())
                 }
                 Err(e) => {
@@ -1677,7 +1911,7 @@ impl Store {
                 st.query_map(params![self.ent("ICNote"), trash], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?
             };
             for id in &ids {
-                self.erase_note(id)?;
+                self.erase_with(id, EraseSource::Confirmed)?;
             }
             Ok(ids.len())
         })();
@@ -1809,6 +2043,7 @@ impl Store {
 
     /// [`Store::insert_attachment`]; `keep_uti` (importing) keeps a PDF in the form it came in.
     fn insert_attachment_as(&self, note_pk: i64, parent_pk: Option<i64>, a: &Attachment, media: Option<&[u8]>, fallback: Option<(&[u8], bool)>, keep_uti: bool) -> Result<i64> {
+        self.fresh.borrow_mut().remove(&note_pk);
         let kind = AttachmentKind::from_uti(&a.uti);
         // a new PDF is kept as Notes 4.13 does: a PaperKit document of its pages, no ICMedia
         let paper_doc = a.uti.starts_with("com.apple.paper.doc");

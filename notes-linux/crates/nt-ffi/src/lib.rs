@@ -154,11 +154,13 @@ fn call(m: &str, a: &Value) -> R {
             unsafe { std::env::set_var("TMPDIR", t) };
         }
         // the library as files (docs/FORMAT.md); an old one converts once, with a backup
-        let st = match opt(a, "dir") {
+        let mut st = match opt(a, "dir") {
             Some(d) => Store::open_library(Path::new(d)),
             None => Store::open_default(),
         }
         .map_err(e)?;
+        // Recently Deleted keeps notes 30 days, then they go for good (as on the desktop, at launch)
+        let _ = st.purge_trash(nt_core::store::KEEP_DAYS);
         let migration = match st.migration() {
             Some(Ok(m)) => json!({
                 "notes": m.notes, "folders": m.folders, "attachments": m.attachments, "locked": m.locked,
@@ -223,9 +225,19 @@ fn call(m: &str, a: &Value) -> R {
         "pin" => st.set_pinned(id, b(a, "on")).map(|_| json!({})).map_err(e)?,
         "delete" => st.delete_note(id).map(|_| json!({})).map_err(e)?,
         "recover" => st.recover_note(id, opt(a, "folder")).map(|_| json!({})).map_err(e)?,
+        // Delete in Recently Deleted, after the user confirmed it
         "erase" => {
             ses.open.remove(id);
             st.erase_note(id).map(|_| json!({})).map_err(e)?
+        }
+        // a new note left empty: thrown away only when this session made it and it never had
+        // content (nt-core checks); {"discarded": bool}
+        "discard_empty" => {
+            let gone = st.discard_if_empty(id).map_err(e)?;
+            if gone {
+                ses.open.remove(id);
+            }
+            json!({ "discarded": gone })
         }
         "empty_trash" => json!({ "count": st.empty_trash().map_err(e)? }),
         // (a top-level folder in `account`, when given: a Mac's iCloud kept as its own account)
