@@ -30,6 +30,7 @@ import 'desktop/widgets.dart';
 import 'desktop/windows.dart';
 import 'doc_files.dart';
 import 'engine.dart';
+import 'sync.dart';
 import 'test_snap.dart';
 
 /// (automated checks: typing and keys as a keyboard's, test_snap.dart)
@@ -151,11 +152,19 @@ class _SheetScreenState extends State<SheetScreen> {
   /// The app's folder in Bramble (Settings > Sync keeps it in step with the computers').
   String? _folder;
 
+  /// Settings > Sync: the app's folder kept in step with the server (null until it's found).
+  SyncRunner? _sync;
+
   @override
   void initState() {
     super.initState();
     _read();
-    appFolder().then((r) => _folder = r.$2);
+    appFolder().then((r) async {
+      _folder = r.$2;
+      final device = await _files.device();
+      if (!mounted) return;
+      setState(() => _sync = SyncRunner(root: r.$1, device: device, open: () => _status['path'] as String?, onChanged: _synced)..start());
+    });
     _files.onIncoming = (inc) {
       if (mounted) _openFile(inc.path);
     };
@@ -208,6 +217,18 @@ class _SheetScreenState extends State<SheetScreen> {
       e.key(k);
       _refreshAll();
     };
+  }
+
+  @override
+  void dispose() {
+    _sync?.dispose();
+    super.dispose();
+  }
+
+  /// A sync brought documents in or moved some: what lists them follows.
+  void _synced() {
+    if (!mounted) return;
+    _refreshAll();
   }
 
   void _read() {
@@ -290,7 +311,29 @@ class _SheetScreenState extends State<SheetScreen> {
 
   // ---- files ----
 
+  /// File > Open…: the documents in the app's folder (Settings > Sync keeps it in step), then
+  /// Other Files… for the system's picker; straight to the picker while the folder is empty.
   Future<void> _open() async {
+    final docs = _sync?.documents() ?? const <(String, String)>[];
+    if (!Platform.isAndroid || docs.isEmpty || !mounted) return _browse();
+    final size = MediaQuery.of(context).size;
+    await showTouchMenu(context, Look(_chrome), Rect.fromLTWH(size.width / 2, DesktopMenuBar.height + 6, 0, 0), [
+      {'label': 'In Bramble \u203a $appName', 'note': true},
+      for (final (path, name) in docs.take(60)) {'label': name, 'action': 'open:$path', 'enabled': true},
+      {'separator': true},
+      {'label': 'Other Files\u2026', 'action': 'browse', 'enabled': true},
+    ], (i) {
+      final a = i['action'] as String? ?? '';
+      if (a == 'browse') {
+        _browse();
+      } else if (a.startsWith('open:')) {
+        _openFile(a.substring(5));
+      }
+    }, centered: true);
+  }
+
+  /// The system's file picker.
+  Future<void> _browse() async {
     final f = await FilePicker.pickFile(type: FileType.any);
     if (f?.path == null) return;
     return _openFile(f!.path!);
@@ -321,6 +364,7 @@ class _SheetScreenState extends State<SheetScreen> {
       // (the engine's "Saved <path>": the pill says it shorter)
       e.action('msg:');
       _toast(err == null ? 'Saved' : "Couldn't save: $err");
+      _sync?.saved(path);
       _refreshAll();
       return err == null;
     }
@@ -349,6 +393,7 @@ class _SheetScreenState extends State<SheetScreen> {
       _toast("Couldn't save${err == null ? '' : ': $err'}");
       return false;
     }
+    _sync?.saved(out);
     _toast('\u201c${from.name}\u201d can\u2019t be changed from here: saved a copy in Values\u2019 folder, \u201c${out.split('/').last}\u201d');
     return true;
   }
@@ -756,7 +801,7 @@ class _SheetScreenState extends State<SheetScreen> {
                 ),
               ]),
               // the desktop's windows (dialogs) over everything
-              Positioned.fill(child: Windows(engine: e, windows: [for (final w in windows) if (w['id'] != 'chooser') w], titleAt: _titleAt, toolbarBottom: DesktopMenuBar.height + tbH, compact: compact, savedColors: _status['savedColors'] as String? ?? '', onChanged: _refreshAll, onPrint: _print, onTitleFormat: (f) => _saveAs(f == 2 ? 'numbers' : 'xlsx'))),
+              Positioned.fill(child: Windows(engine: e, windows: [for (final w in windows) if (w['id'] != 'chooser') w], titleAt: _titleAt, toolbarBottom: DesktopMenuBar.height + tbH, compact: compact, savedColors: _status['savedColors'] as String? ?? '', onChanged: _refreshAll, onPrint: _print, onTitleFormat: (f) => _saveAs(f == 2 ? 'numbers' : 'xlsx'), sync: _sync)),
             ]),
           ),
         ),

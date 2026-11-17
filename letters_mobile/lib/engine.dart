@@ -35,6 +35,28 @@ dynamic hubSync(String kind, String arg) {
 
 Future<dynamic> hubAsync(String kind, String arg) => Isolate.run(() => hubSync(kind, arg));
 
+/// The app's synced folder (Settings > Sync; ffi.rs lt_sync over kn_sync::app_call): its
+/// account, Test Connection and a sync, `method` with `args` as JSON. It holds no document, so
+/// the slow ones run on a worker isolate with its own handle.
+dynamic syncCall(String method, Map<String, Object?> args) {
+  final lib = DynamicLibrary.open('libpg_app.so');
+  final f = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>), Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>)>('lt_sync');
+  final free = lib.lookupFunction<Void Function(Pointer<Utf8>), void Function(Pointer<Utf8>)>('lt_free_str');
+  final m = method.toNativeUtf8(), a = jsonEncode(args).toNativeUtf8();
+  try {
+    final r = f(m, a);
+    if (r == nullptr) return null;
+    final s = r.toDartString();
+    free(r);
+    return jsonDecode(s);
+  } finally {
+    malloc.free(m);
+    malloc.free(a);
+  }
+}
+
+Future<dynamic> syncAsync(String method, Map<String, Object?> args) => Isolate.run(() => syncCall(method, args));
+
 class Engine {
   Engine() : _lib = DynamicLibrary.open('libpg_app.so');
   final DynamicLibrary _lib;

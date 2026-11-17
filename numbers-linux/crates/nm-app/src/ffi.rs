@@ -104,6 +104,16 @@ thread_local! {
 /// Web pages to open: the front end opens them (None: no front end, the desktop's way).
 static URLS: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
 
+/// The app's synced folder on Android (Settings > Sync): kn_sync::app_call for this app's folder
+/// alone, `method` with `args` (JSON), the answer as JSON. Holds no document, so a worker thread
+/// may call it (a sync) while the window works.
+#[unsafe(no_mangle)]
+pub extern "C" fn vl_sync(method: *const c_char, args: *const c_char) -> *mut c_char {
+    let (m, a) = (arg(method), serde_json::from_str::<Value>(&arg(args)).unwrap_or(Value::Null));
+    let r = std::panic::catch_unwind(|| kn_ui::sync::kn_sync::app_call("Values", &m, &a)).unwrap_or_else(|_| json!({ "ok": false, "error": "internal error" }));
+    out(r.to_string())
+}
+
 /// The Content Hub's catalogue, searches and downloads (kn_ui contenthub::api). Holds no
 /// document, so a worker thread may call it while the window works: "catalog", "lib" (an
 /// index), "libSearch" / "query" (what's typed), "search" ({words, offset}), "thumb" (a url:

@@ -135,6 +135,16 @@ pub extern "C" fn kd_home(path: *const c_char) {
     }
 }
 
+/// The app's synced folder on Android (Settings > Sync): kn_sync::app_call for this app's folder
+/// alone, `method` with `args` (JSON), the answer as JSON. Holds no document, so a worker thread
+/// may call it (a sync) while the window works.
+#[unsafe(no_mangle)]
+pub extern "C" fn kd_sync(method: *const c_char, args: *const c_char) -> *mut c_char {
+    let (m, a) = (arg(method), serde_json::from_str::<Value>(&arg(args)).unwrap_or(Value::Null));
+    let r = std::panic::catch_unwind(|| kn_ui::sync::kn_sync::app_call("Keydeck", &m, &a)).unwrap_or_else(|_| json!({ "ok": false, "error": "internal error" }));
+    out(r.to_string())
+}
+
 /// The Content Hub's catalogue, searches and downloads (kn_ui contenthub::api). Holds no
 /// document, so a worker thread may call it while the window works.
 #[unsafe(no_mangle)]
