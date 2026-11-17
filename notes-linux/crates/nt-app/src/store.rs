@@ -87,7 +87,7 @@ pub fn watch(app: &mut App, ctx: &egui::Context) {
     // (what the refresh wrote itself isn't another change)
     app.disk.seen = Some(disk_stamps(&dir));
     match r {
-        Some(Ok(r)) if r.read > 0 || r.erased > 0 || r.folders => reload(app),
+        Some(Ok(r)) if r.read > 0 || r.trashed > 0 || r.folders => reload(app),
         Some(Err(e)) => app.notify(format!("Couldn’t read the library’s changes: {e}")),
         _ => {}
     }
@@ -318,7 +318,7 @@ mod watch_tests {
         assert!(mine.library_meta().unwrap().notes.iter().any(|n| n.title == "From elsewhere"));
         // (nothing new the second time: no reload)
         let r = mine.refresh().unwrap();
-        assert!(r.read == 0 && r.erased == 0 && !r.folders, "{r:?}");
+        assert!(r.read == 0 && r.trashed == 0 && !r.folders, "{r:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

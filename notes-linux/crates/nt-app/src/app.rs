@@ -819,9 +819,11 @@ impl App {
                 crate::store::save_note(self, &old);
             }
             if let Some(old) = self.note.clone() {
-                self.recent.retain(|r| *r != old);
-                self.recent.insert(0, old);
-                self.recent.truncate(10);
+                if !self.discard_if_empty(&old) {
+                    self.recent.retain(|r| *r != old);
+                    self.recent.insert(0, old);
+                    self.recent.truncate(10);
+                }
             }
             self.note = Some(id.to_string());
         }
@@ -831,6 +833,12 @@ impl App {
         // (a folder chosen while the attachments browser shows: back to the list)
         self.browser = None;
         if self.place != place {
+            if let Some(old) = self.note.clone() {
+                if self.dirty.contains_key(&old) {
+                    crate::store::save_note(self, &old);
+                }
+                self.discard_if_empty(&old);
+            }
             self.place = place;
             self.list_scroll = Default::default();
             self.note = None;
@@ -1098,6 +1106,24 @@ impl App {
         self.lead_to(&lead);
         if self.picked.len() == 1 {
             self.picked.clear();
+        }
+    }
+
+    /// A new note left with nothing in it is thrown away, as Notes does (only one made in this
+    /// window that never had content; nt-core checks). Returns whether it was.
+    fn discard_if_empty(&mut self, id: &str) -> bool {
+        if self.db.is_none() || self.dirty.contains_key(id) {
+            return false;
+        }
+        let Some(st) = self.db.as_mut() else { return false };
+        match st.discard_if_empty(id) {
+            Ok(true) => {
+                self.library.notes.retain(|n| n.id != id);
+                self.recent.retain(|r| r != id);
+                self.picked.retain(|r| r != id);
+                true
+            }
+            _ => false,
         }
     }
 

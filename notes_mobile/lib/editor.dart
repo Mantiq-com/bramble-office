@@ -293,7 +293,8 @@ class EditorViewState extends State<EditorView> with WidgetsBindingObserver {
     setState(() {});
   }
 
-  /// Writes what changed. Leaving a new note with nothing in it throws it away.
+  /// Writes what changed. Leaving a new note with nothing in it throws it away (the engine
+  /// checks it was made this session and never had content; any other note is never erased here).
   void saveNow({bool leaving = false, String? id}) {
     _saveTimer?.cancel();
     final nid = id ?? widget.id;
@@ -302,10 +303,12 @@ class EditorViewState extends State<EditorView> with WidgetsBindingObserver {
     if (leaving && empty && _adds.isEmpty) {
       final meta = s.lib.note(nid);
       if (meta != null && meta.title.isEmpty && meta.snippet.isEmpty && !meta.locked) {
-        s.call('erase', {'id': nid});
-        if (s.noteId == nid) s.noteId = null;
-        s.reload();
-        return;
+        final r = s.call('discard_empty', {'id': nid});
+        if (r is Map && r['discarded'] == true) {
+          if (s.noteId == nid) s.noteId = null;
+          s.reload();
+          return;
+        }
       }
     }
     if (!_dirty && _adds.isEmpty && _tables.isEmpty && _drawings.isEmpty && _views.isEmpty) return;
@@ -763,6 +766,8 @@ class EditorViewState extends State<EditorView> with WidgetsBindingObserver {
             setState(() {});
             saveNow();
           case 'delete':
+            // (a note in Recently Deleted goes for good: only after asking)
+            if (_deleted && !await confirm(context, 'Delete Note?', message: 'This note will be deleted. This action cannot be undone.')) return;
             _dirty = false;
             s.delete(widget.id);
             widget.onBack?.call();
