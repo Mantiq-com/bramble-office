@@ -20,7 +20,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 kn-format = { path = "../kn-format" }
 kn-model = { path = "../kn-model" }
 kn-render = { path = "../kn-render" }
-kn-ui = { path = "../kn-ui" }
+kn-ui = { path = "../kn-ui", features = ["sync"] }
 zip = "9.0.5"
 # the document library for other front ends (ffi.rs): its answers as JSON
 serde_json = "1.0.154"

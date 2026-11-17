@@ -1,0 +1,16 @@
+[package]
+name = "kn-sync"
+version = "0.5.2"
+edition = "2024"
+license = "GPL-3.0-only"
+
+# The suite's synced folder (~/Documents/Bramble with Letters/, Values/, Keydeck/) kept in step with
+# a folder on a WebDAV server. No UI (kn-ui's `sync` feature draws its Settings section), so the
+# Android apps can use it through their Rust bridges later.
+[dependencies]
+# WebDAV over HTTPS, the same as Notes' sync (nt-core)
+ureq = { version = "3.5", features = ["platform-verifier"] }
+# content hashes of the sync base (the same version as Notes)
+sha2 = "0.10"
+# sync.json, the manifest, status.json
+serde_json = "1"

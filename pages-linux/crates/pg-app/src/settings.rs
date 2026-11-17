@@ -187,7 +187,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
     let mut tab: usize = ctx.data(|d| d.get_temp(key)).unwrap_or(0);
     egui::Window::new("Settings").pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).collapsible(false).resizable(false).open(&mut open).min_width(500.0).show(ctx, |ui| {
         ui.horizontal(|ui| {
-            for (i, name) in ["General", "Rulers", "Auto-Correction"].iter().enumerate() {
+            for (i, name) in ["General", "Rulers", "Auto-Correction", "Sync"].iter().enumerate() {
                 if ui.selectable_label(tab == i, RichText::new(*name).size(13.0)).clicked() {
                     tab = i;
                 }
@@ -321,6 +321,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
                     ui.end_row();
                 });
             }
+            3 => app.sync.settings_ui(ui),
             _ => {
                 egui::Grid::new("settings-autocorrect").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
                     ui.label("Formatting:");

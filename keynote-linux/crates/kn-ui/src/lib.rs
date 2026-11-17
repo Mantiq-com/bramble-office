@@ -23,6 +23,8 @@ pub mod icons;
 pub mod scale;
 pub mod snap;
 pub mod spell;
+#[cfg(feature = "sync")]
+pub mod sync;
 pub mod shapelib;
 pub mod theme;
 pub mod touch;
