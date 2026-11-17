@@ -107,6 +107,63 @@ pub struct ListLevelIn {
     pub label_text: Option<String>,
 }
 
+/// Wingdings codes Word's bullet levels use, and what OnlyOffice draws for them: OpenSymbol's
+/// own character (probed with its converter; kn-render falls back to the Unicode one when
+/// OpenSymbol isn't installed). Codes it has no OpenSymbol character for (it draws the plain
+/// Latin letter) get their Unicode shape.
+const WINGDINGS: &[(u8, char)] = &[
+    (0x6C, '\u{E12C}'),
+    (0x6E, '\u{E439}'),
+    (0x6F, '\u{E43A}'),
+    (0x71, '❑'),
+    (0x75, '◆'),
+    (0x76, '\u{E441}'),
+    (0x77, '\u{E442}'),
+    (0x9F, '•'),
+    (0xA1, '\u{E469}'),
+    (0xA7, '\u{E46F}'),
+    (0xA8, '◻'),
+    (0xD8, '\u{E25F}'),
+    (0xE8, '➔'),
+    (0xFB, '✗'),
+    (0xFC, '\u{E330}'),
+    (0xFE, '☑'),
+];
+
+/// A Word bullet level's character in its font (w:lvlText in the level's w:rFonts) as Letters
+/// draws it: the label's font (None: the paragraph's) and text. Symbol codes (U+F0B7 as Word
+/// writes it, U+00B7 as OnlyOffice does) stay as they are, drawn with Standard Symbols PS; a
+/// Wingdings code becomes its Unicode character in OpenSymbol; other fonts keep their text.
+pub fn word_bullet(font: Option<&str>, text: &str) -> (Option<String>, String) {
+    let Some(f) = font else { return (None, text.to_string()) };
+    match f.to_ascii_lowercase().replace(' ', "").as_str() {
+        "symbol" | "standardsymbolsps" => (Some("Standard Symbols PS".into()), text.to_string()),
+        "wingdings" => {
+            let t = text
+                .chars()
+                .map(|c| {
+                    let code = c as u32;
+                    let code = if (0xF020..=0xF0FF).contains(&code) { code - 0xF000 } else { code };
+                    WINGDINGS.iter().find(|w| u32::from(w.0) == code).map(|w| w.1).unwrap_or('•')
+                })
+                .collect();
+            (Some("OpenSymbol".into()), t)
+        }
+        _ => (Some(f.to_string()), text.to_string()),
+    }
+}
+
+/// The other way, for a save: a label drawn as `word_bullet` draws it, as Word's level font
+/// and text (None: not one of the symbol fonts).
+pub fn word_bullet_out(family: &str, text: &str) -> Option<(&'static str, String)> {
+    match family.to_ascii_lowercase().replace(' ', "").as_str() {
+        "standardsymbolsps" | "standardsymbols" | "symbol" => Some(("Symbol", text.to_string())),
+        // (only characters the Wingdings table has; anything else stays OpenSymbol's)
+        "opensymbol" => text.chars().map(|c| WINGDINGS.iter().find(|w| w.1 == c).map(|w| char::from(w.0))).collect::<Option<String>>().filter(|t| !t.is_empty()).map(|t| ("Wingdings", t)),
+        _ => None,
+    }
+}
+
 /// A Word level's number format as Pages' number type, and whether it shows the higher levels'
 /// numbers too ("%1.%2.").
 fn word_number_type(fmt: &str, text: &str) -> (u64, bool) {
@@ -1278,20 +1335,32 @@ impl Reader<'_> {
         c.p.x.tabs = pp.tabs.clone().unwrap_or_default();
         c.p.x.keep_lines = pp.keep_lines.unwrap_or(false);
         c.p.x.contextual = pp.contextual.unwrap_or(false);
+        let mut keep_font: Option<String> = None;
         if let Some((num, lvl)) = pp.num.clone().filter(|_| c.p.p.list.is_some()) {
             let level = ctx.levels.get(&num).and_then(|l| l.get(&lvl)).cloned().unwrap_or_default();
-            // the label: the paragraph mark's formatting with the level's over it
+            // the label: the paragraph mark's formatting with the level's over it (its font,
+            // boldness, colour; its size is the label's scale below)
             let mut mark = base_r.clone();
             mark.over(&ctx.run_props(ppr.and_then(|x| child(&x, "rPr"))));
+            let text_font = self.run_fmt(&mark, p, &None).0.font;
+            let mut lrp = level.rp.clone();
+            lrp.size = None;
+            mark.over(&lrp);
             let mut fmt = self.run_fmt(&mark, p, &None).0;
-            // a Symbol / Wingdings bullet: OnlyOffice draws it with Standard Symbols PS (the
-            // text's own runs carry their fonts, so only the label takes this)
-            if level.rp.font.as_deref().is_some_and(|f| matches!(f.to_ascii_lowercase().as_str(), "symbol" | "wingdings" | "standard symbols ps")) {
-                fmt.font = Some("Standard Symbols PS".into());
-                // (a symbol font's own code for the character, U+F0xx, which it maps)
-                if !c.p.p.list.is_some_and(|l| l.0) && !level.text.is_empty() {
-                    c.p.x.label_text = Some(level.text.clone());
+            // a bullet's own character in the level's font ("–" in Arial, "o" in Courier New,
+            // a Symbol / Wingdings code): drawn as OnlyOffice draws it (the text's own runs carry
+            // their fonts, so only the label takes this)
+            if !c.p.p.list.is_some_and(|l| l.0) && !level.text.is_empty() {
+                let (font, text) = word_bullet(level.rp.font.as_deref(), &level.text);
+                if font.is_some() {
+                    fmt.font = font;
                 }
+                c.p.x.label_text = Some(text);
+            }
+            // runs that take their font from the paragraph style keep the text's, not the label's
+            if fmt.font != text_font {
+                let keep = text_font.clone().or_else(|| ctx.defaults_r.font.clone()).unwrap_or_else(|| "Times New Roman".into());
+                keep_font = Some(keep);
             }
             // (the level's own size: the label's scale; its font is the bullet's, not the text's)
             let mark_size = fmt.size.unwrap_or(11.0).max(1.0);
@@ -1328,13 +1397,19 @@ impl Reader<'_> {
                 .map(|(i, lv)| {
                     let (l_left, l_label) = if *i == lvl { (left, label) } else { let ll = lv.pp.left.unwrap_or(0.0); (ll, ll + lv.pp.first.unwrap_or(0.0)) };
                     let (number, tiered) = word_number_type(&lv.fmt, &lv.text);
-                    let symbol = lv.rp.font.as_deref().is_some_and(|f| matches!(f.to_ascii_lowercase().as_str(), "symbol" | "wingdings")) && !lv.numbered && !lv.text.is_empty();
-                    ListLevelIn { level: *i, gap: l_left - l_label, numbered: lv.numbered, number, tiered, scale: lv.rp.size.map(|s| s / mark_size).unwrap_or(1.0), label_text: symbol.then(|| lv.text.clone()) }
+                    // (each bullet level's own character, as OnlyOffice draws it)
+                    let label_text = (!lv.numbered && !lv.text.is_empty()).then(|| word_bullet(lv.rp.font.as_deref(), &lv.text).1);
+                    ListLevelIn { level: *i, gap: l_left - l_label, numbered: lv.numbered, number, tiered, scale: lv.rp.size.map(|s| s / mark_size).unwrap_or(1.0), label_text }
                 })
                 .collect();
             c.p.x.label_fmt = Some(fmt);
         }
         self.walk(p, None, &base_r, &mut c, rels);
+        if let Some(f) = keep_font {
+            for r in c.p.p.runs.iter_mut().filter(|r| r.1.font.is_none()) {
+                r.1.font = Some(f.clone());
+            }
+        }
         if c.p.p.runs.iter().all(|r| r.0.is_empty()) {
             // (the paragraph mark's own w:rPr is in w:pPr)
             c.p.x.mark = Some(self.run_fmt(&base_r, ppr.unwrap_or(p), &None).0);
