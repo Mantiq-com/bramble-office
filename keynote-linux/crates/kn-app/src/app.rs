@@ -1713,7 +1713,7 @@ impl App {
     }
 
     fn snapshot(&mut self, ctx: &egui::Context) {
-        let loading = self.loading() || (std::env::args().nth(1).is_some() && self.doc.is_none());
+        let loading = self.loading() || (kn_ui::args().len() > 1 && self.doc.is_none());
         let Some((path, frames)) = self.snap.as_mut() else { return };
         // (the app sleeps when nothing changes: keep frames coming until the shot is taken)
         ctx.request_repaint_after(Duration::from_millis(16));

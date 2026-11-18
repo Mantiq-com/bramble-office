@@ -381,11 +381,7 @@ impl App {
                     };
                 }
                 Err(e) => {
-                    if app.library.notes.is_empty() {
-                        let (lib, thumbs) = crate::demo::library();
-                        app.library = lib;
-                        app.thumbs = thumbs.into_iter().collect();
-                    }
+                    // (no demo notes in their place: those are test notes, never shown to people)
                     app.dialog = Some(Dialog::Alert("Import to Notes failed.".into(), e));
                 }
             }
@@ -487,10 +483,11 @@ impl App {
                 }
             }
             Err(e) => {
-                let (lib, thumbs) = crate::demo::library();
-                self.library = lib;
-                self.thumbs = thumbs.into_iter().collect();
-                self.dialog = Some(Dialog::Alert("Notes couldn’t open its library.".into(), format!("{e}\n\nThe demo notes are shown instead; changes won’t be saved.")));
+                // (an empty window with the reason, never the demo's test notes)
+                self.library = Library::default();
+                self.thumbs.clear();
+                let dir = nt_core::store::default_dir();
+                self.dialog = Some(Dialog::Alert("Notes couldn’t open its library.".into(), format!("{e}\n\nLibrary: {}\n\nNothing can be saved until it opens. Quit Notes and open it again, or pick another folder in Settings (Library location).", dir.display())));
                 self.select_first();
             }
         }

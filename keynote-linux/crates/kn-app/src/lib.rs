@@ -51,7 +51,7 @@ mod transitions;
 pub fn run() -> eframe::Result {
     kn_ui::windows_folders();
     kn_ui::update::init(kn_ui::update::AppInfo { name: "Keydeck", version: env!("CARGO_PKG_VERSION"), bin: "keydeck", appimage: "Keydeck-x86_64.AppImage", mac_bundle: "Keydeck.app" });
-    let args: Vec<String> = std::env::args().collect();
+    let args: Vec<String> = kn_ui::args();
     // headless: kn-app --export-pdf in.key out.pdf
     if args.get(1).map(String::as_str) == Some("--export-pdf") && args.len() == 4 {
         match export::export_pdf_headless(args[2].as_ref(), args[3].as_ref()) {

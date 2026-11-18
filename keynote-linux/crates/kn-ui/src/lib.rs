@@ -98,6 +98,13 @@ pub fn open_url(url: &str) {
 /// Bramble Office's donation page (the app menu's Support Development…).
 pub const DONATE_URL: &str = "https://www.paypal.com/donate/?hosted_button_id=5EP8EM86U9P7Q";
 
+/// The command line without what macOS adds on its own: Finder starts an app with
+/// `-psn_0_12345` on older macOS (Catalina, and a first launch after download), which must never
+/// be taken for a file to open.
+pub fn args() -> Vec<String> {
+    std::env::args().filter(|a| !a.starts_with("-psn_")).collect()
+}
+
 /// Windows: the folders the apps keep things in (settings, recent files, My Shapes, themes)
 /// come from HOME and the XDG variables, which Windows doesn't set. Before anything else runs,
 /// point them at the usual places: settings and themes in %APPDATA%, caches in %LOCALAPPDATA%.

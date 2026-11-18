@@ -52,7 +52,7 @@ pub fn run() -> eframe::Result {
     kn_ui::update::init(kn_ui::update::AppInfo { name: "Letters", version: env!("CARGO_PKG_VERSION"), bin: "letters", appimage: "Letters-x86_64.AppImage", mac_bundle: "Letters.app" });
     move_cardstock_folders();
     pg_core::init();
-    let args: Vec<String> = std::env::args().collect();
+    let args: Vec<String> = kn_ui::args();
     // headless: letters --pdf in.pages out.pdf (and --docx --rtf --txt --epub --html --png)
     if let Some(fmt) = args.get(1).and_then(|a| a.strip_prefix("--")).filter(|f| ["pdf", "docx", "rtf", "txt", "epub", "html", "png"].contains(f)) {
         if args.len() != 4 {
