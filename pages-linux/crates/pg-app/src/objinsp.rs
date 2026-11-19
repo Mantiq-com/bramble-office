@@ -36,7 +36,7 @@ fn segmented(ui: &mut egui::Ui, labels: &[&str], cur: &mut usize, radius: f32) {
             p.add(s);
         }
     } else {
-        p.rect_filled(rect, radius, theme::gray(0x33));
+        p.rect_filled(rect, radius, kn_ui::usertheme::color("control-bg", theme::gray(0x33)));
     }
     let w = rect.width() / labels.len() as f32;
     for (i, l) in labels.iter().enumerate() {
@@ -49,12 +49,12 @@ fn segmented(ui: &mut egui::Ui, labels: &[&str], cur: &mut usize, radius: f32) {
         if sel {
             p.rect_filled(r.shrink(1.0), radius - 1.0, theme::ACCENT());
         } else if resp.hovered() {
-            p.rect_filled(r.shrink(2.0), radius - 2.0, theme::gray(0x40));
+            p.rect_filled(r.shrink(2.0), radius - 2.0, kn_ui::usertheme::color("control-hover-bg", theme::gray(0x40)));
         }
         if i > 0 && !sel && *cur != i - 1 {
-            p.line_segment([egui::pos2(r.min.x, r.min.y + 8.0), egui::pos2(r.min.x, r.max.y - 8.0)], egui::Stroke::new(1.0, theme::gray(0x55)));
+            p.line_segment([egui::pos2(r.min.x, r.min.y + 8.0), egui::pos2(r.min.x, r.max.y - 8.0)], egui::Stroke::new(1.0, kn_ui::usertheme::color("separator", theme::gray(0x55))));
         }
-        theme::centered(&p, r.center(), *l, egui::FontId::proportional(14.0), if sel { Color32::WHITE } else { theme::TEXT() });
+        theme::centered(&p, r.center(), *l, egui::FontId::proportional(14.0), if sel { kn_ui::usertheme::color("text", Color32::WHITE) } else { theme::TEXT() });
         if resp.clicked() {
             *cur = i;
         }
@@ -96,7 +96,7 @@ fn image_panel(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
         ui.add(egui::Label::new(name).truncate());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let (r, resp) = ui.allocate_exact_size(egui::vec2(32.0, 24.0), egui::Sense::click());
-            ui.painter().rect_filled(r, 6.0, if resp.hovered() { theme::gray(0x48) } else { theme::gray(0x38) });
+            ui.painter().rect_filled(r, 6.0, if resp.hovered() { kn_ui::usertheme::color("control-hover-bg", theme::gray(0x48)) } else { kn_ui::usertheme::color("control-bg", theme::gray(0x38)) });
             // a folder: replace the picture with another file
             let f = egui::Rect::from_center_size(r.center(), egui::vec2(14.0, 10.0));
             let st = egui::Stroke::new(1.2, theme::TEXT());
@@ -113,7 +113,7 @@ fn image_panel(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
     let tile = |ui: &mut egui::Ui, rect: egui::Rect, label: &str, on: bool, draw: &dyn Fn(&egui::Painter, egui::Pos2, egui::Stroke)| -> bool {
         let resp = ui.interact(rect, ui.scope_id().with(("img-tile", label)), egui::Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-        let fill = if on { theme::ACCENT() } else if resp.hovered() { theme::gray(0x48) } else { theme::gray(0x38) };
+        let fill = if on { theme::ACCENT() } else if resp.hovered() { kn_ui::usertheme::color("control-hover-bg", theme::gray(0x48)) } else { kn_ui::usertheme::color("control-bg", theme::gray(0x38)) };
         ui.painter().rect_filled(rect, 6.0, fill);
         draw(ui.painter(), rect.center() - egui::vec2(0.0, 8.0), egui::Stroke::new(1.4, theme::TEXT()));
         ui.painter().text(rect.center() + egui::vec2(0.0, 11.0), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(12.5), theme::TEXT());
@@ -435,7 +435,7 @@ fn advanced_gradient_editor(ui: &mut egui::Ui, salt: &str, stops: &[(f32, Color,
             }
         }
         ui.painter().add(egui::Shape::mesh(mesh));
-        ui.painter().rect_stroke(bar, 3.0, egui::Stroke::new(1.0, theme::gray(0x80)), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(bar, 3.0, egui::Stroke::new(1.0, kn_ui::usertheme::color("control-border", theme::gray(0x80))), egui::StrokeKind::Inside);
     }
     let bar_resp = ui.interact(bar, key.with("bar"), egui::Sense::click());
     if bar_resp.clicked() {
@@ -490,7 +490,7 @@ fn advanced_gradient_editor(ui: &mut egui::Ui, salt: &str, stops: &[(f32, Color,
         commit |= resp.drag_stopped();
         let fill = c32(work[i].1);
         ui.painter().rect_filled(r, 2.0, fill);
-        let stroke = if i == sel { egui::Stroke::new(2.0, theme::ACCENT()) } else { egui::Stroke::new(1.0, theme::gray(0x60)) };
+        let stroke = if i == sel { egui::Stroke::new(2.0, theme::ACCENT()) } else { egui::Stroke::new(1.0, kn_ui::usertheme::color("control-border", theme::gray(0x60))) };
         ui.painter().rect_stroke(r, 2.0, stroke, egui::StrokeKind::Outside);
     }
     if let Some(i) = remove {
@@ -932,7 +932,7 @@ fn style(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
 pub(crate) fn icon_segments(ui: &mut egui::Ui, id: &str, n: usize, selected: Option<usize>, draw: impl Fn(&egui::Painter, egui::Rect, usize, Color32)) -> Option<usize> {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::hover());
     let p = ui.painter().clone();
-    p.rect_filled(rect, 7.0, theme::gray(0x33));
+    p.rect_filled(rect, 7.0, kn_ui::usertheme::color("control-bg", theme::gray(0x33)));
     let w = rect.width() / n as f32;
     let mut clicked = None;
     for i in 0..n {
@@ -944,12 +944,12 @@ pub(crate) fn icon_segments(ui: &mut egui::Ui, id: &str, n: usize, selected: Opt
         if sel {
             p.rect_filled(r.shrink(1.0), 6.0, theme::ACCENT());
         } else if resp.hovered() {
-            p.rect_filled(r.shrink(2.0), 5.0, theme::gray(0x40));
+            p.rect_filled(r.shrink(2.0), 5.0, kn_ui::usertheme::color("control-hover-bg", theme::gray(0x40)));
         }
         if i > 0 && !sel && selected != Some(i - 1) {
-            p.line_segment([egui::pos2(r.min.x, r.min.y + 8.0), egui::pos2(r.min.x, r.max.y - 8.0)], egui::Stroke::new(1.0, theme::gray(0x55)));
+            p.line_segment([egui::pos2(r.min.x, r.min.y + 8.0), egui::pos2(r.min.x, r.max.y - 8.0)], egui::Stroke::new(1.0, kn_ui::usertheme::color("separator", theme::gray(0x55))));
         }
-        draw(&p, r, i, if sel { Color32::WHITE } else { theme::TEXT() });
+        draw(&p, r, i, if sel { kn_ui::usertheme::color("text", Color32::WHITE) } else { theme::TEXT() });
         if resp.clicked() {
             clicked = Some(i);
         }
@@ -977,7 +977,7 @@ pub(crate) fn text(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
         ui.label(RichText::new(&pstyle).size(24.0).color(crate::look::style_button_colors().1));
     });
     let r = fr.response.rect;
-    kn_ui::icons::draw(ui.painter(), egui::Rect::from_center_size(egui::pos2(r.max.x - 22.0, r.center().y), egui::vec2(16.0, 16.0)), kn_ui::icons::Icon::ChevronDown, theme::gray(0x30));
+    kn_ui::icons::draw(ui.painter(), egui::Rect::from_center_size(egui::pos2(r.max.x - 22.0, r.center().y), egui::vec2(16.0, 16.0)), kn_ui::icons::Icon::ChevronDown, kn_ui::usertheme::color("icon-color", theme::gray(0x30)));
     // the paragraph styles, each in its own look (Keynote's paragraph style pop-up)
     let pr = ui.interact(r, ui.scope_id().with("para-style"), egui::Sense::click());
     pr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Paragraph Style"));
@@ -1093,7 +1093,7 @@ pub(crate) fn text(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
             // several can be on at once: draw each "on" cell blue
             let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::hover());
             let p = ui.painter().clone();
-            p.rect_filled(rect, 7.0, theme::gray(0x33));
+            p.rect_filled(rect, 7.0, kn_ui::usertheme::color("control-bg", theme::gray(0x33)));
             let cw = rect.width() / 4.0;
             for (i, (lab, on)) in ["B", "I", "U", "S"].iter().zip(states).enumerate() {
                 let r = egui::Rect::from_min_size(egui::pos2(rect.min.x + cw * i as f32, rect.min.y), egui::vec2(cw, rect.height()));
@@ -1102,9 +1102,9 @@ pub(crate) fn text(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
                 if on {
                     p.rect_filled(r.shrink(1.0), 6.0, theme::ACCENT());
                 } else if resp.hovered() {
-                    p.rect_filled(r.shrink(2.0), 5.0, theme::gray(0x40));
+                    p.rect_filled(r.shrink(2.0), 5.0, kn_ui::usertheme::color("control-hover-bg", theme::gray(0x40)));
                 }
-                let ink = if on { Color32::WHITE } else { theme::gray(0xee) };
+                let ink = if on { kn_ui::usertheme::color("text", Color32::WHITE) } else { kn_ui::usertheme::color("text", theme::gray(0xee)) };
                 let font = if i == 0 { egui::FontId::new(15.0, egui::FontFamily::Name("bold".into())) } else { egui::FontId::proportional(15.0) };
                 let g = p.layout_no_wrap(lab.to_string(), font, ink);
                 let pos = r.center() - g.size() / 2.0;
@@ -1339,14 +1339,14 @@ pub(crate) fn arrange(app: &mut App, ui: &mut egui::Ui, selected: &[kn_model::Dr
             // top-down inside the row: the button pair, then room for the captions below it
             ui.allocate_ui_with_layout(egui::vec2(half, 52.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(half, 30.0), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 7.0, theme::gray(0x33));
+                ui.painter().rect_filled(rect, 7.0, kn_ui::usertheme::color("control-bg", theme::gray(0x33)));
                 let w = rect.width() / 2.0;
                 for (i, (label, cmd, top)) in pair.iter().enumerate() {
                     let r = egui::Rect::from_min_size(egui::pos2(rect.min.x + w * i as f32, rect.min.y), egui::vec2(w, rect.height()));
                     let resp = ui.interact(r, ui.scope_id().with(("layer", *label)), egui::Sense::click());
                     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, *label));
                     if resp.hovered() {
-                        ui.painter().rect_filled(r.shrink(2.0), 5.0, theme::gray(0x44));
+                        ui.painter().rect_filled(r.shrink(2.0), 5.0, kn_ui::usertheme::color("control-hover-bg", theme::gray(0x44)));
                     }
                     layer_icon(ui.painter(), r.center(), *top, theme::TEXT());
                     theme::centered(ui.painter(), egui::pos2(r.center().x, rect.max.y + 10.0), *label, egui::FontId::new(12.0, egui::FontFamily::Name("bold".into())), theme::TEXT());
@@ -1418,7 +1418,7 @@ pub(crate) fn arrange(app: &mut App, ui: &mut egui::Ui, selected: &[kn_model::Dr
             // rotation dial: drag around it to rotate
             let (r, resp) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::drag());
             let c = r.center();
-            ui.painter().circle_filled(c, 16.0, theme::gray(0x3a));
+            ui.painter().circle_filled(c, 16.0, kn_ui::usertheme::color("control-bg", theme::gray(0x3a)));
             let a = -g.angle.to_radians();
             ui.painter().line_segment([c, c + egui::vec2(a.cos(), a.sin()) * 11.0], egui::Stroke::new(2.0, theme::TEXT()));
             if resp.dragged() {

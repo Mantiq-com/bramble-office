@@ -1253,7 +1253,7 @@ impl App {
                 // drawn by hand so tabs can slide while one is dragged (Mac N21: the dragged tab
                 // becomes the green pill and follows the pointer, the others slide aside over
                 // ~175 ms as it passes their middles, and it settles into its slot in ~100 ms)
-                let (font, colour) = if on { (egui::FontId::new(13.0, egui::FontFamily::Name("bold".into())), Color32::WHITE) } else { (egui::FontId::proportional(13.0), theme::TEXT_DIM()) };
+                let (font, colour) = if on { (egui::FontId::new(13.0, egui::FontFamily::Name("bold".into())), kn_ui::usertheme::color("selection-text", Color32::WHITE)) } else { (egui::FontId::proportional(13.0), theme::TEXT_DIM()) };
                 let galley = ui.painter().layout_no_wrap(shown.clone(), font.clone(), colour);
                 let size = egui::vec2((galley.size().x + 20.0).max(if on { 117.0 } else { 90.0 }), 27.0);
                 let (slot, r) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
@@ -1367,8 +1367,8 @@ impl App {
                 let cy = tab_rects.first().map(|r| r.center().y).unwrap_or(ui.max_rect().center().y);
                 let at = egui::Rect::from_min_size(egui::pos2(px - grab, cy - size.y / 2.0), size);
                 ui.painter().rect_filled(at, 14.0, accent());
-                let g = ui.painter().layout_no_wrap(name, egui::FontId::new(13.0, egui::FontFamily::Name("bold".into())), Color32::WHITE);
-                ui.painter().galley(at.center() - g.size() / 2.0, g, Color32::WHITE);
+                let g = ui.painter().layout_no_wrap(name, egui::FontId::new(13.0, egui::FontFamily::Name("bold".into())), kn_ui::usertheme::color("selection-text", Color32::WHITE));
+                ui.painter().galley(at.center() - g.size() / 2.0, g, kn_ui::usertheme::color("selection-text", Color32::WHITE));
                 ui.ctx().request_repaint();
             }
             // let go: the tab moves to the slot it was over, becomes the open sheet, and settles in

@@ -217,7 +217,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, top_pad: f32) {
                         let g = p.layout_no_wrap(name.clone(), name_font.clone(), look::text());
                         let shown = if g.size().x > room { elide(&p, name, name_font.clone(), room) } else { name.clone() };
                         // (emoji in colour at every weight, selected or not)
-                        let g = crate::list::emoji_galley(&p, &shown, name_font, if kn_ui::theme::is_light() { egui::Color32::BLACK } else { look::text() });
+                        let g = crate::list::emoji_galley(&p, &shown, name_font, kn_ui::usertheme::color("text", if kn_ui::theme::is_light() { egui::Color32::BLACK } else { look::text() }));
                         p.galley(pos2(tx, cy - g.size().y / 2.0), g, look::text());
                     }
                     if app.show_counts {
@@ -269,7 +269,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, top_pad: f32) {
                         let (included, excluded) = (sel.included.iter().any(|x| x.eq_ignore_ascii_case(&t)), sel.excluded.iter().any(|x| x.eq_ignore_ascii_case(&t)));
                         let on = if t.is_empty() { current.as_ref().is_some_and(|s| s.is_empty()) } else { included };
                         let resp = ui.interact(r, ui.id().with(("tag", &t)), Sense::click());
-                        let fill = if on { look::accent() } else if kn_ui::theme::is_light() { egui::Color32::from_black_alpha(if resp.hovered() { 24 } else { 14 }) } else { egui::Color32::from_white_alpha(if resp.hovered() { 30 } else { 18 }) };
+                        let fill = if on { look::accent() } else { kn_ui::usertheme::color(if resp.hovered() { "control-hover-bg" } else { "control-bg" }, if kn_ui::theme::is_light() { egui::Color32::from_black_alpha(if resp.hovered() { 24 } else { 14 }) } else { egui::Color32::from_white_alpha(if resp.hovered() { 30 } else { 18 }) }) };
                         p.rect_filled(r, r.height() / 2.0, fill);
                         let col = if on { look::on_accent() } else { look::text() };
                         match (!t.is_empty()).then(|| crate::tagcolor::of(&t)).flatten() {

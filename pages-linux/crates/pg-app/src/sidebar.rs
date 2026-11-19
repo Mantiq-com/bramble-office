@@ -55,7 +55,7 @@ fn thumbnails(app: &mut App, ui: &mut egui::Ui) {
             if pi == cur {
                 ui.painter().rect_filled(tr.expand(6.0), 6.0, theme::ACCENT().gamma_multiply(0.35));
             } else if resp.hovered() {
-                ui.painter().rect_filled(tr.expand(6.0), 6.0, theme::gray(0x40));
+                ui.painter().rect_filled(tr.expand(6.0), 6.0, kn_ui::usertheme::color("control-hover-bg", theme::gray(0x40)));
             }
             ui.painter().rect_filled(tr, 0.0, Color32::WHITE);
             if ui.is_rect_visible(tr) {

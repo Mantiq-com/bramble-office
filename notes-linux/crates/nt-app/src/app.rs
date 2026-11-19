@@ -1688,7 +1688,7 @@ impl App {
                 let t = edge_fade(&ctx, scrolled);
                 if t > 0.0 {
                     let px = 1.0 / ctx.pixels_per_point();
-                    let col = if kn_ui::theme::is_light() { Color32::from_gray(228) } else { look::line() };
+                    let col = if kn_ui::theme::is_light() { kn_ui::usertheme::color("separator", Color32::from_gray(228)) } else { look::line() };
                     p.hline(editor.x_range(), editor.min.y + px / 2.0, egui::Stroke::new(px, col.gamma_multiply(t)));
                 }
             }

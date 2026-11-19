@@ -186,7 +186,8 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
     let fonts = app.canvas.tiles.font_families();
     let key = egui::Id::unique("settings-tab");
     let mut tab: usize = ctx.data(|d| d.get_temp(key)).unwrap_or(0);
-    egui::Window::new("Settings").pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).collapsible(false).resizable(false).open(&mut open).min_width(500.0).show(ctx, |ui| {
+    // (always inside the window, scrolling when taller: small windows and phones)
+    kn_ui::fitted_window(ctx, "Settings", &mut open, 520.0, |ui| {
         ui.horizontal(|ui| {
             for (i, name) in ["General", "Rulers", "Auto-Correction", "Sync"].iter().enumerate() {
                 if ui.selectable_label(tab == i, RichText::new(*name).size(13.0)).clicked() {

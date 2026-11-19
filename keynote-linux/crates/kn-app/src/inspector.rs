@@ -56,7 +56,7 @@ fn segmented(ui: &mut egui::Ui, labels: &[&str], cur: &mut usize, radius: f32) {
             p.add(s);
         }
     } else {
-        p.rect_filled(rect, radius, crate::theme::gray(0x33));
+        p.rect_filled(rect, radius, kn_ui::usertheme::color("control-bg", crate::theme::gray(0x33)));
     }
     let w = rect.width() / labels.len() as f32;
     for (i, l) in labels.iter().enumerate() {
@@ -68,10 +68,10 @@ fn segmented(ui: &mut egui::Ui, labels: &[&str], cur: &mut usize, radius: f32) {
         if sel {
             p.rect_filled(r.shrink(1.0), radius - 1.0, theme::ACCENT());
         } else if resp.hovered() {
-            p.rect_filled(r.shrink(2.0), radius - 2.0, crate::theme::gray(0x40));
+            p.rect_filled(r.shrink(2.0), radius - 2.0, kn_ui::usertheme::color("control-hover-bg", crate::theme::gray(0x40)));
         }
         if i > 0 && !sel && *cur != i - 1 {
-            p.line_segment([egui::pos2(r.min.x, r.min.y + 8.0), egui::pos2(r.min.x, r.max.y - 8.0)], egui::Stroke::new(1.0, crate::theme::gray(0x55)));
+            p.line_segment([egui::pos2(r.min.x, r.min.y + 8.0), egui::pos2(r.min.x, r.max.y - 8.0)], egui::Stroke::new(1.0, kn_ui::usertheme::color("separator", crate::theme::gray(0x55))));
         }
         crate::theme::centered(&p, r.center(), *l, egui::FontId::proportional(14.0), if sel { Color32::WHITE } else { theme::TEXT() });
         if resp.clicked() {
@@ -117,7 +117,7 @@ fn gallery_panel(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
         for (k, it) in items.iter().enumerate() {
             let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 40.0), egui::Sense::click());
             if k == shown {
-                ui.painter().rect_filled(r, 4.0, theme::gray(0x3a));
+                ui.painter().rect_filled(r, 4.0, kn_ui::usertheme::color("control-hover-bg", theme::gray(0x3a)));
             }
             let thumb = egui::Rect::from_min_size(r.min + egui::vec2(8.0, 4.0), egui::vec2(44.0, 32.0));
             if let Some(tex) = it.data_id.and_then(|data| gallery_thumb(app, ui.ctx(), data)) {
@@ -645,11 +645,11 @@ fn cell_panel(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
                         let on = edges == Some(e);
                         let (rect, resp) = ui.allocate_exact_size(egui::vec2(30.0, 26.0), egui::Sense::click());
                         let p = ui.painter();
-                        p.rect_filled(rect, 4.0, if on { theme::ACCENT() } else if resp.hovered() { theme::gray(0x48) } else { theme::gray(0x38) });
+                        p.rect_filled(rect, 4.0, if on { theme::ACCENT() } else if resp.hovered() { kn_ui::usertheme::color("control-hover-bg", theme::gray(0x48)) } else { kn_ui::usertheme::color("control-bg", theme::gray(0x38)) });
                         // a 2x2 grid with the edges it sets drawn bold
                         let b = egui::Rect::from_center_size(rect.center(), egui::vec2(14.0, 14.0));
                         let thin = egui::Stroke::new(1.0, theme::gray(0x80));
-                        let bold = egui::Stroke::new(2.0, if on { Color32::WHITE } else { theme::gray(0xee) });
+                        let bold = egui::Stroke::new(2.0, if on { Color32::WHITE } else { kn_ui::usertheme::color("icon-color", theme::gray(0xee)) });
                         let (l, rr, tp, bt, cx, cy) = (b.min.x, b.max.x, b.min.y, b.max.y, b.center().x, b.center().y);
                         let lines = [
                             ([egui::pos2(l, tp), egui::pos2(rr, tp)], matches!(e, BorderEdges::All | BorderEdges::Outside | BorderEdges::Top)),
@@ -755,7 +755,7 @@ fn slide_format(app: &mut App, ui: &mut egui::Ui, scene: &kn_model::SlideScene) 
     let layout = app.doc.as_ref().and_then(|d| d.layout_name(info.slide)).unwrap_or_default();
     // layout card: the layout's thumbnail and name; click for the layouts
     let layout_id = app.doc.as_ref().and_then(|d| d.file.obj(info.slide)).and_then(|m| m.ref_id("template_slide"));
-    let card = egui::Frame::new().fill(crate::theme::gray(0x2c)).stroke(egui::Stroke::new(1.0, crate::theme::gray(0x3c))).corner_radius(10).inner_margin(10).show(ui, |ui| {
+    let card = egui::Frame::new().fill(kn_ui::usertheme::color("control-bg", crate::theme::gray(0x2c))).stroke(egui::Stroke::new(1.0, kn_ui::usertheme::color("control-border", crate::theme::gray(0x3c)))).corner_radius(10).inner_margin(10).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(egui::vec2(96.0, 54.0), egui::Sense::hover());
@@ -973,7 +973,7 @@ fn dynamic_background(app: &mut App, ui: &mut egui::Ui, scene: &kn_model::SlideS
                 let (r, resp) = ui.allocate_exact_size(egui::vec2(64.0, 36.0), egui::Sense::click());
                 ui.painter().image(tex.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
                 let on = cur_preset == Some(*id);
-                ui.painter().rect_stroke(r.expand(if on { 2.0 } else { 0.0 }), 4.0, egui::Stroke::new(if on { 2.0 } else { 1.0 }, if on { theme::ACCENT() } else { theme::gray(0x44) }), egui::StrokeKind::Outside);
+                ui.painter().rect_stroke(r.expand(if on { 2.0 } else { 0.0 }), 4.0, egui::Stroke::new(if on { 2.0 } else { 1.0 }, if on { theme::ACCENT() } else { kn_ui::usertheme::color("control-border", theme::gray(0x44)) }), egui::StrokeKind::Outside);
                 if resp.on_hover_text(&mb.name).clicked() {
                     pick = Some(*id);
                 }
@@ -1332,10 +1332,10 @@ fn table_panel(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
                 let on = app.doc.as_ref().is_some_and(|doc| doc.table_gridline(id, g));
                 let (rect, resp) = ui.allocate_exact_size(egui::vec2(40.0, 30.0), egui::Sense::click());
                 let p = ui.painter();
-                p.rect_filled(rect, 5.0, if on { theme::ACCENT() } else if resp.hovered() { theme::gray(0x48) } else { theme::gray(0x38) });
+                p.rect_filled(rect, 5.0, if on { theme::ACCENT() } else if resp.hovered() { kn_ui::usertheme::color("control-hover-bg", theme::gray(0x48)) } else { kn_ui::usertheme::color("control-bg", theme::gray(0x38)) });
                 let b = egui::Rect::from_center_size(rect.center(), egui::vec2(20.0, 16.0));
                 let thin = egui::Stroke::new(1.0, theme::gray(0x90));
-                let bold = egui::Stroke::new(2.0, if on { Color32::WHITE } else { theme::gray(0xee) });
+                let bold = egui::Stroke::new(2.0, if on { Color32::WHITE } else { kn_ui::usertheme::color("icon-color", theme::gray(0xee)) });
                 p.rect_stroke(b, 1.0, thin, egui::StrokeKind::Inside);
                 let (x1, x2, y1, y2) = (b.min.x + b.width() / 3.0, b.min.x + 2.0 * b.width() / 3.0, b.min.y + b.height() / 3.0, b.min.y + 2.0 * b.height() / 3.0);
                 let line = |p: &egui::Painter, a: egui::Pos2, z: egui::Pos2, strong: bool| {
@@ -1539,7 +1539,7 @@ fn image_panel(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
         ui.add(egui::Label::new(name).truncate());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let (r, resp) = ui.allocate_exact_size(egui::vec2(32.0, 24.0), egui::Sense::click());
-            ui.painter().rect_filled(r, 6.0, if resp.hovered() { theme::gray(0x48) } else { theme::gray(0x38) });
+            ui.painter().rect_filled(r, 6.0, if resp.hovered() { theme::gray(0x48) } else { kn_ui::usertheme::color("control-bg", theme::gray(0x38)) });
             // a folder: replace the picture with another file
             let f = egui::Rect::from_center_size(r.center(), egui::vec2(14.0, 10.0));
             let st = egui::Stroke::new(1.2, theme::TEXT());
@@ -1555,7 +1555,7 @@ fn image_panel(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
     // two tiles, an icon over its label
     let tile = |ui: &mut egui::Ui, rect: egui::Rect, label: &str, on: bool, draw: &dyn Fn(&egui::Painter, egui::Pos2, egui::Stroke)| -> bool {
         let resp = ui.interact(rect, ui.scope_id().with(("img-tile", label)), egui::Sense::click());
-        let fill = if on { theme::ACCENT() } else if resp.hovered() { theme::gray(0x48) } else { theme::gray(0x38) };
+        let fill = if on { theme::ACCENT() } else if resp.hovered() { kn_ui::usertheme::color("control-hover-bg", theme::gray(0x48)) } else { kn_ui::usertheme::color("control-bg", theme::gray(0x38)) };
         ui.painter().rect_filled(rect, 6.0, fill);
         draw(ui.painter(), rect.center() - egui::vec2(0.0, 8.0), egui::Stroke::new(1.4, theme::TEXT()));
         ui.painter().text(rect.center() + egui::vec2(0.0, 11.0), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(12.5), theme::TEXT());
@@ -2375,7 +2375,7 @@ fn style(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
 fn icon_segments(ui: &mut egui::Ui, id: &str, n: usize, selected: Option<usize>, draw: impl Fn(&egui::Painter, egui::Rect, usize, Color32)) -> Option<usize> {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::hover());
     let p = ui.painter().clone();
-    p.rect_filled(rect, 7.0, crate::theme::gray(0x33));
+    p.rect_filled(rect, 7.0, kn_ui::usertheme::color("control-bg", crate::theme::gray(0x33)));
     let w = rect.width() / n as f32;
     let mut clicked = None;
     for i in 0..n {
@@ -2385,10 +2385,10 @@ fn icon_segments(ui: &mut egui::Ui, id: &str, n: usize, selected: Option<usize>,
         if sel {
             p.rect_filled(r.shrink(1.0), 6.0, theme::ACCENT());
         } else if resp.hovered() {
-            p.rect_filled(r.shrink(2.0), 5.0, crate::theme::gray(0x40));
+            p.rect_filled(r.shrink(2.0), 5.0, kn_ui::usertheme::color("control-hover-bg", crate::theme::gray(0x40)));
         }
         if i > 0 && !sel && selected != Some(i - 1) {
-            p.line_segment([egui::pos2(r.min.x, r.min.y + 8.0), egui::pos2(r.min.x, r.max.y - 8.0)], egui::Stroke::new(1.0, crate::theme::gray(0x55)));
+            p.line_segment([egui::pos2(r.min.x, r.min.y + 8.0), egui::pos2(r.min.x, r.max.y - 8.0)], egui::Stroke::new(1.0, kn_ui::usertheme::color("separator", crate::theme::gray(0x55))));
         }
         draw(&p, r, i, if sel { Color32::WHITE } else { theme::TEXT() });
         if resp.clicked() {
@@ -2536,7 +2536,7 @@ fn text(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
             // several can be on at once: draw each "on" cell blue
             let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::hover());
             let p = ui.painter().clone();
-            p.rect_filled(rect, 7.0, crate::theme::gray(0x33));
+            p.rect_filled(rect, 7.0, kn_ui::usertheme::color("control-bg", crate::theme::gray(0x33)));
             let cw = rect.width() / 4.0;
             for (i, (lab, on)) in ["B", "I", "U", "S"].iter().zip(states).enumerate() {
                 let r = egui::Rect::from_min_size(egui::pos2(rect.min.x + cw * i as f32, rect.min.y), egui::vec2(cw, rect.height()));
@@ -2544,12 +2544,12 @@ fn text(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
                 if on {
                     p.rect_filled(r.shrink(1.0), 6.0, theme::ACCENT());
                 } else if resp.hovered() {
-                    p.rect_filled(r.shrink(2.0), 5.0, crate::theme::gray(0x40));
+                    p.rect_filled(r.shrink(2.0), 5.0, kn_ui::usertheme::color("control-hover-bg", crate::theme::gray(0x40)));
                 }
                 let font = if i == 0 { egui::FontId::new(15.0, egui::FontFamily::Name("bold".into())) } else { egui::FontId::proportional(15.0) };
                 // white on the accent; off, the theme's text grey (white on the light mode's
                 // light grey was hard to see)
-                let fg = if on { Color32::WHITE } else { crate::theme::gray(0xee) };
+                let fg = if on { Color32::WHITE } else { kn_ui::usertheme::color("icon-color", crate::theme::gray(0xee)) };
                 let g = p.layout_no_wrap(lab.to_string(), font, fg);
                 let pos = r.center() - g.size() / 2.0;
                 p.galley(pos, g.clone(), fg);
@@ -2790,13 +2790,13 @@ fn arrange(app: &mut App, ui: &mut egui::Ui, selected: &[kn_model::Drawable]) {
             // top-down inside the row: the button pair, then room for the captions below it
             ui.allocate_ui_with_layout(egui::vec2(half, 52.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(half, 30.0), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 7.0, crate::theme::gray(0x33));
+                ui.painter().rect_filled(rect, 7.0, kn_ui::usertheme::color("control-bg", crate::theme::gray(0x33)));
                 let w = rect.width() / 2.0;
                 for (i, (label, cmd, top)) in pair.iter().enumerate() {
                     let r = egui::Rect::from_min_size(egui::pos2(rect.min.x + w * i as f32, rect.min.y), egui::vec2(w, rect.height()));
                     let resp = ui.interact(r, ui.scope_id().with(("layer", *label)), egui::Sense::click());
                     if resp.hovered() {
-                        ui.painter().rect_filled(r.shrink(2.0), 5.0, crate::theme::gray(0x44));
+                        ui.painter().rect_filled(r.shrink(2.0), 5.0, kn_ui::usertheme::color("control-hover-bg", crate::theme::gray(0x44)));
                     }
                     layer_icon(ui.painter(), r.center(), *top, theme::TEXT());
                     crate::theme::centered(ui.painter(), egui::pos2(r.center().x, rect.max.y + 10.0), *label, egui::FontId::new(12.0, egui::FontFamily::Name("bold".into())), theme::TEXT());
@@ -2868,7 +2868,7 @@ fn arrange(app: &mut App, ui: &mut egui::Ui, selected: &[kn_model::Drawable]) {
             // rotation dial: drag around it to rotate
             let (r, resp) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::drag());
             let c = r.center();
-            ui.painter().circle_filled(c, 16.0, crate::theme::gray(0x3a));
+            ui.painter().circle_filled(c, 16.0, kn_ui::usertheme::color("control-bg", crate::theme::gray(0x3a)));
             let a = -g.angle.to_radians();
             ui.painter().line_segment([c, c + egui::vec2(a.cos(), a.sin()) * 11.0], egui::Stroke::new(2.0, theme::TEXT()));
             if resp.dragged() {
@@ -3003,7 +3003,7 @@ fn animate(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(6.0);
         ui.vertical_centered(|ui| ui.label(RichText::new("No Transition Effect").size(17.0).color(theme::TEXT_DIM())));
         ui.add_space(8.0);
-        let resp = ui.add_sized([ui.available_width(), 30.0], egui::Button::new(RichText::new("Add an Effect").size(14.0).color(Color32::WHITE)).fill(theme::ACCENT()));
+        let resp = ui.add_sized([ui.available_width(), 30.0], egui::Button::new(RichText::new("Add an Effect").size(14.0).color(kn_ui::usertheme::color("selection-text", Color32::WHITE))).fill(theme::ACCENT()));
         egui::Popup::menu(&resp).show(|ui| picker(ui, &mut effect, false));
     } else {
         ui.add_space(6.0);
@@ -3350,7 +3350,7 @@ fn build_inspector(app: &mut App, ui: &mut egui::Ui, scene: &kn_model::SlideScen
             ui.label(RichText::new(["No Build In Effect", "No Action Build Effect", "No Build Out Effect"][t]).size(17.0).color(theme::TEXT_DIM()));
         });
         ui.add_space(8.0);
-        let resp = ui.add_sized([ui.available_width(), 30.0], egui::Button::new(RichText::new("Add an Effect").size(14.0).color(Color32::WHITE)).fill(theme::ACCENT()));
+        let resp = ui.add_sized([ui.available_width(), 30.0], egui::Button::new(RichText::new("Add an Effect").size(14.0).color(kn_ui::usertheme::color("selection-text", Color32::WHITE))).fill(theme::ACCENT()));
         egui::Popup::menu(&resp).show(|ui| picker(ui, None, &mut act, None, 1.0));
     }
     let n_steps = scene.build_order.len();
@@ -3653,7 +3653,7 @@ pub fn build_order_window(app: &mut App, ctx: &egui::Context) {
                         se: if bottom { 8 } else { 0 },
                     };
                     let selected = i == sel;
-                    let fill = if selected { theme::ACCENT() } else { crate::theme::gray(44) };
+                    let fill = if selected { theme::ACCENT() } else { kn_ui::usertheme::color("control-bg", crate::theme::gray(44)) };
                     p.rect_filled(card, r(!joined, !next_joined), fill);
                     if joined {
                         // line between joined steps: solid for After, dashed for With

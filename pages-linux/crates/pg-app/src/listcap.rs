@@ -223,7 +223,7 @@ pub fn drop_cap_section(app: &mut App, ui: &mut egui::Ui, t: &Target) {
             if let Some(s) = &shown {
                 paint_thumb(ui.painter(), r, s);
             }
-            ui.painter().rect_stroke(r, 4.0, Stroke::new(1.0, if resp.hovered() { theme::ACCENT() } else { theme::gray(0x50) }), egui::StrokeKind::Outside);
+            ui.painter().rect_stroke(r, 4.0, Stroke::new(1.0, if resp.hovered() { theme::ACCENT() } else { kn_ui::usertheme::color("control-border", theme::gray(0x50)) }), egui::StrokeKind::Outside);
             egui::Popup::from_toggle_button_response(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                 ui.vertical_centered(|ui| ui.label(theme::bold("Drop Cap Styles")));
                 ui.add_space(4.0);

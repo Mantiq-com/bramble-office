@@ -182,12 +182,12 @@ pub fn gallery_panel(app: &mut App, ui: &mut egui::Ui, d: &Drawable) {
     }
     section(ui, "Images");
     let mut pick: Option<usize> = None;
-    egui::Frame::new().fill(theme::gray(0x1e)).corner_radius(6).inner_margin(4).show(ui, |ui| {
+    egui::Frame::new().fill(kn_ui::usertheme::color("control-bg", theme::gray(0x1e))).corner_radius(6).inner_margin(4).show(ui, |ui| {
         ui.set_min_height(180.0);
         for (k, it) in items.iter().enumerate() {
             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), egui::Sense::click());
             if k == shown {
-                ui.painter().rect_filled(r, 4.0, theme::gray(0x3a));
+                ui.painter().rect_filled(r, 4.0, kn_ui::usertheme::color("control-hover-bg", theme::gray(0x3a)));
             }
             let t = Rect::from_min_size(r.min + vec2(8.0, 4.0), vec2(44.0, 32.0));
             match it.data_id.and_then(|data| thumb(app, ui.ctx(), data)) {

@@ -281,7 +281,8 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
     // (KN_SETTINGS_TAB=n, automated checks: the tab shown first)
     let first = std::env::var("KN_SETTINGS_TAB").ok().and_then(|t| t.parse().ok()).unwrap_or(0);
     let mut tab = ctx.data(|d| d.get_temp::<usize>(egui::Id::unique("settings-tab"))).unwrap_or(first);
-    egui::Window::new("Settings").pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).collapsible(false).resizable(false).open(&mut open).min_width(460.0).show(ctx, |ui| {
+    // (always inside the window, scrolling when taller: small windows and phones)
+    kn_ui::fitted_window(ctx, "Settings", &mut open, 480.0, |ui| {
         // Keynote's settings toolbar: General, Slideshow, Rulers, Remotes (and the suite's Sync)
         ui.horizontal(|ui| {
             for (i, name) in ["General", "Slideshow", "Rulers", "Remotes", "Sync"].iter().enumerate() {

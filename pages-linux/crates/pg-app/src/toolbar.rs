@@ -204,8 +204,8 @@ fn cell(ui: &mut egui::Ui, rect: Rect, icon_rect: Rect, salt: (&str, usize), ico
     // (named, for accessibility and for the Flutter front end: ffi.rs)
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, salt.0));
     let hover = resp.hovered() && enabled;
-    let bg = if on { theme::gray(0x5a) } else if hover { theme::gray(0x48) } else { Color32::TRANSPARENT };
-    let col = if enabled { kn_ui::usertheme::color("icon-color", theme::gray(0xee)) } else { theme::gray(0x70) };
+    let bg = if on { kn_ui::usertheme::color("control-selected-bg", theme::gray(0x5a)) } else if hover { kn_ui::usertheme::color("control-hover-bg", theme::gray(0x48)) } else { Color32::TRANSPARENT };
+    let col = if enabled { kn_ui::usertheme::color("icon-color", theme::gray(0xee)) } else { kn_ui::usertheme::color("disabled", theme::gray(0x70)) };
     if mode == 3 {
         if bg != Color32::TRANSPARENT {
             ui.painter().rect_filled(icon_rect.shrink(3.0), icon_rect.height() / 2.0, bg);
@@ -227,7 +227,7 @@ fn cell(ui: &mut egui::Ui, rect: Rect, icon_rect: Rect, salt: (&str, usize), ico
             draw(ui.painter(), ir, icon, col);
         }
         if mode == 1 && kn_ui::theme::toolbar_labels() {
-            centered(ui.painter(), pos2(rect.center().x, rect.max.y - 7.0), text, label_font(), if enabled { theme::TEXT_DIM() } else { theme::gray(0x70) });
+            centered(ui.painter(), pos2(rect.center().x, rect.max.y - 7.0), text, label_font(), if enabled { theme::TEXT_DIM() } else { kn_ui::usertheme::color("disabled", theme::gray(0x70)) });
         }
     }
     resp
@@ -416,7 +416,7 @@ pub fn toolbar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
             rects.push((i, r));
             if customizing {
                 // spaces show as boxes while customizing, and can be dragged
-                ui.painter().rect_stroke(r.shrink2(vec2(2.0, 10.0)), 3.0, Stroke::new(1.0, theme::gray(0x60)), egui::StrokeKind::Inside);
+                ui.painter().rect_stroke(r.shrink2(vec2(2.0, 10.0)), 3.0, Stroke::new(1.0, kn_ui::usertheme::color("control-border", theme::gray(0x60))), egui::StrokeKind::Inside);
                 if ui.interact(r, ui.scope_id().with(("tb-space", i)), Sense::drag()).drag_started() {
                     drag_start = Some(i);
                 }
@@ -446,7 +446,7 @@ pub fn toolbar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, ZOOM));
             let zr = Rect::from_center_size(pos2(r.center().x, cy), vec2(76.0, cap_h - 4.0));
             if resp.hovered() {
-                ui.painter().rect_filled(zr.shrink(2.0), 16.0, theme::gray(0x48));
+                ui.painter().rect_filled(zr.shrink(2.0), 16.0, kn_ui::usertheme::color("control-hover-bg", theme::gray(0x48)));
             }
             // "100% ⌄" in bold, the chevron right after the number, centred together (Mac N2)
             let f = FontId::new(14.5, egui::FontFamily::Name("bold".into()));
@@ -492,7 +492,7 @@ pub fn toolbar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
         // (a circle of its own, as any lone button)
         caps.push(capsule::solo_rect(r.center()));
         if resp.hovered() {
-            capsule::solo_highlight(ui.painter(), r.center(), theme::gray(0x48));
+            capsule::solo_highlight(ui.painter(), r.center(), kn_ui::usertheme::color("control-hover-bg", theme::gray(0x48)));
         }
         draw(ui.painter(), Rect::from_center_size(r.center(), vec2(18.0, 18.0)), Icon::Overflow, theme::TEXT());
         egui::Popup::menu(&resp).show(|ui| {
@@ -542,7 +542,7 @@ pub fn drag_overlay(app: &mut App, ctx: &egui::Context) {
         Payload::Item { id, .. } => (def(id).map(|d| d.icon).unwrap_or(Icon::Overflow), def(id).map(|d| d.label).unwrap_or("")),
         Payload::Defaults => (Icon::Sidebar, "Default Set"),
     };
-    layer.circle_filled(p, 20.0, theme::gray(0x48).gamma_multiply(0.9));
+    layer.circle_filled(p, 20.0, kn_ui::usertheme::color("control-hover-bg", theme::gray(0x48)).gamma_multiply(0.9));
     draw(&layer, Rect::from_center_size(p, vec2(22.0, 22.0)), icon, theme::TEXT());
     centered(&layer, p + vec2(0.0, 30.0), text, label_font(), theme::TEXT());
     if over && payload != Payload::Defaults {
@@ -599,7 +599,7 @@ pub fn sheet(app: &mut App, ctx: &egui::Context) {
     let w = (bar.width() - 40.0).clamp(600.0, 1000.0).min(screen.width() - 40.0);
     let top = pos2(bar.center().x, bar.max.y + 6.0);
     egui::Area::new(egui::Id::unique("customize-toolbar")).order(egui::Order::Foreground).fixed_pos(top - vec2(w / 2.0, 0.0)).show(ctx, |ui| {
-        egui::Frame::new().fill(theme::gray(0x2a)).corner_radius(14).stroke(Stroke::new(1.0, theme::gray(0x44))).shadow(egui::Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(120) }).inner_margin(20).show(ui, |ui| {
+        egui::Frame::new().fill(kn_ui::usertheme::color("panel-bg", theme::gray(0x2a))).corner_radius(14).stroke(Stroke::new(1.0, kn_ui::usertheme::color("control-border", theme::gray(0x44)))).shadow(egui::Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(120) }).inner_margin(20).show(ui, |ui| {
             ui.set_width(w - 40.0);
             ui.label(egui::RichText::new("Drag your favorite items into the toolbar…").size(13.5).color(theme::TEXT()));
             ui.add_space(10.0);
@@ -618,22 +618,22 @@ pub fn sheet(app: &mut App, ctx: &egui::Context) {
                         let ic = pos2(r.center().x, r.min.y + 24.0);
                         match dd.id {
                             SPACE => {
-                                p.rect_stroke(Rect::from_center_size(ic, vec2(30.0, 30.0)), 2.0, Stroke::new(1.0, theme::gray(0x80).gamma_multiply(dim)), egui::StrokeKind::Inside);
+                                p.rect_stroke(Rect::from_center_size(ic, vec2(30.0, 30.0)), 2.0, Stroke::new(1.0, kn_ui::usertheme::color("icon-color", theme::gray(0x80)).gamma_multiply(dim)), egui::StrokeKind::Inside);
                             }
                             FLEX => {
-                                p.rect_stroke(Rect::from_center_size(ic, vec2(52.0, 30.0)), 2.0, Stroke::new(1.0, theme::gray(0x80)), egui::StrokeKind::Inside);
-                                centered(p, ic, "←···→", FontId::proportional(10.0), theme::gray(0xa0));
+                                p.rect_stroke(Rect::from_center_size(ic, vec2(52.0, 30.0)), 2.0, Stroke::new(1.0, kn_ui::usertheme::color("icon-color", theme::gray(0x80))), egui::StrokeKind::Inside);
+                                centered(p, ic, "←···→", FontId::proportional(10.0), kn_ui::usertheme::color("text-dim", theme::gray(0xa0)));
                             }
                             ZOOM => {
                                 let b = Rect::from_center_size(ic, vec2(64.0, 30.0));
-                                p.rect_filled(b, 15.0, theme::gray(0x40).gamma_multiply(dim));
-                                centered(p, ic, "100%", FontId::proportional(12.5), theme::gray(0xee).gamma_multiply(dim));
+                                p.rect_filled(b, 15.0, kn_ui::usertheme::color("control-bg", theme::gray(0x40)).gamma_multiply(dim));
+                                centered(p, ic, "100%", FontId::proportional(12.5), kn_ui::usertheme::color("icon-color", theme::gray(0xee)).gamma_multiply(dim));
                             }
                             _ => {
                                 p.circle_filled(ic, 20.0, crate::look::capsule_fill().gamma_multiply(dim));
                                 let ir = Rect::from_center_size(ic, vec2(22.0, 22.0));
-                                if !crate::tbicons::draw(p, ir, dd.id, theme::gray(0xee).gamma_multiply(dim)) {
-                                    draw(p, ir, dd.icon, theme::gray(0xee).gamma_multiply(dim));
+                                if !crate::tbicons::draw(p, ir, dd.id, kn_ui::usertheme::color("icon-color", theme::gray(0xee)).gamma_multiply(dim)) {
+                                    draw(p, ir, dd.icon, kn_ui::usertheme::color("icon-color", theme::gray(0xee)).gamma_multiply(dim));
                                 }
                             }
                         }
@@ -653,15 +653,15 @@ pub fn sheet(app: &mut App, ctx: &egui::Context) {
             // the default set as one strip
             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::drag());
             let p = ui.painter();
-            p.rect_filled(r, 10.0, theme::gray(0x33));
+            p.rect_filled(r, 10.0, kn_ui::usertheme::color("control-bg", theme::gray(0x33)));
             let shown: Vec<&str> = DEFAULT.iter().copied().filter(|id| !is_space(id)).collect();
             let step = (r.width() - 40.0) / shown.len() as f32;
             for (n, id) in shown.iter().enumerate() {
                 let c = pos2(r.min.x + 20.0 + step * (n as f32 + 0.5), r.min.y + 22.0);
                 let Some(dd) = def(id) else { continue };
                 let ir = Rect::from_center_size(c, vec2(20.0, 20.0));
-                if !crate::tbicons::draw(p, ir, dd.id, theme::gray(0xee)) {
-                    draw(p, ir, dd.icon, theme::gray(0xee));
+                if !crate::tbicons::draw(p, ir, dd.id, kn_ui::usertheme::color("icon-color", theme::gray(0xee))) {
+                    draw(p, ir, dd.icon, kn_ui::usertheme::color("icon-color", theme::gray(0xee)));
                 }
                 centered(p, c + vec2(0.0, 25.0), dd.label, FontId::proportional(11.0), theme::TEXT_DIM());
             }
@@ -685,7 +685,7 @@ pub fn sheet(app: &mut App, ctx: &egui::Context) {
                     app.settings.save();
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(egui::Button::new(egui::RichText::new("Done").color(Color32::WHITE)).fill(theme::ACCENT()).min_size(vec2(80.0, 26.0))).clicked() {
+                    if ui.add(egui::Button::new(egui::RichText::new("Done").color(kn_ui::usertheme::color("selection-text", Color32::WHITE))).fill(theme::ACCENT()).min_size(vec2(80.0, 26.0))).clicked() {
                         app.tb.customizing = false;
                     }
                 });

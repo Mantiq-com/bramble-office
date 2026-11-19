@@ -221,12 +221,12 @@ fn text_dim_builtin() -> Color32 {
 
 /// The editor's date line (#999999).
 pub fn text_faint() -> Color32 {
-    pick(0x999999, 0x7a7a7a)
+    kn_ui::usertheme::color("text-dim", pick(0x999999, 0x7a7a7a))
 }
 
 /// Folder name in the list header (#4c4c4c).
 pub fn header_text() -> Color32 {
-    pick(0x4c4c4c, 0xd8d8d8)
+    kn_ui::usertheme::color("text", pick(0x4c4c4c, 0xd8d8d8))
 }
 
 /// Hairlines: between rows, between the list and the editor (#e6e6e6).
@@ -256,7 +256,7 @@ pub fn selection(focused: bool) -> Color32 {
         let a = accent();
         if kn_ui::theme::is_light() { mix(a, Color32::WHITE, 0.45) } else { mix(a, Color32::from_gray(0x1e), 0.55) }
     } else {
-        pick(0xdcdcdc, 0x3a3a3a)
+        kn_ui::usertheme::color("control-hover-bg", pick(0xdcdcdc, 0x3a3a3a))
     }
 }
 
@@ -271,16 +271,16 @@ fn folder_icon_builtin() -> Color32 {
 
 /// The sidebar's counts (#A19F9B) and section headers (#878786).
 pub fn count_text() -> Color32 {
-    pick(0xa19f9b, 0x8a8a8a)
+    kn_ui::usertheme::color("text-dim", pick(0xa19f9b, 0x8a8a8a))
 }
 
 pub fn section_text() -> Color32 {
-    pick(0x878786, 0x8e8e8e)
+    kn_ui::usertheme::color("text-dim", pick(0x878786, 0x8e8e8e))
 }
 
 /// The sidebar's selected row.
 pub fn sidebar_selection(focused: bool) -> Color32 {
-    if focused { pick(0xd7d7d6, 0x454545) } else { pick(0xdcdcdc, 0x3a3a3a) }
+    kn_ui::usertheme::color("control-hover-bg", if focused { pick(0xd7d7d6, 0x454545) } else { pick(0xdcdcdc, 0x3a3a3a) })
 }
 
 /// A toolbar capsule's fill (Letters' look::capsule_fill: the suite's).
@@ -303,9 +303,9 @@ fn capsule_rim_builtin() -> Color32 {
 /// Toolbar glyphs (black; greyed #ADADAD, measured).
 pub fn icon(enabled: bool) -> Color32 {
     match (kn_ui::theme::is_light(), enabled) {
-        (true, true) => Color32::BLACK,
+        (true, true) => kn_ui::usertheme::color("icon-color", Color32::BLACK),
         (true, false) => Color32::from_gray(0xad),
-        (false, true) => Color32::from_gray(0xe8),
+        (false, true) => kn_ui::usertheme::color("icon-color", Color32::from_gray(0xe8)),
         (false, false) => Color32::from_gray(0x6a),
     }
 }

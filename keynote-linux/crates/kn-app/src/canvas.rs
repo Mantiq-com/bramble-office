@@ -1816,7 +1816,7 @@ fn draw_rulers(painter: &egui::Painter, view: &View, size: kn_model::Size, area:
     let band = 18.0;
     let top = Rect::from_min_max(pos2(view.rect.min.x, (view.rect.min.y - band - 4.0).max(area.min.y)), pos2(view.rect.max.x, (view.rect.min.y - 4.0).max(area.min.y + band)));
     let left = Rect::from_min_max(pos2((view.rect.min.x - band - 4.0).max(area.min.x), view.rect.min.y), pos2((view.rect.min.x - 4.0).max(area.min.x + band), view.rect.max.y));
-    let bg = theme::gray(0x2a);
+    let bg = kn_ui::usertheme::color("panel-bg", theme::gray(0x2a));
     painter.rect_filled(top, 2.0, bg);
     painter.rect_filled(left, 2.0, bg);
     let tick = Stroke::new(1.0, theme::TEXT_DIM());
@@ -2869,7 +2869,7 @@ fn media_controls(app: &mut App, ui: &mut egui::Ui, scene: &SlideScene, view: &V
                 let c = egui::pos2(r.center().x + (k as f32 - (n - 1) as f32 / 2.0) * 16.0, below + 12.0);
                 let dot = Rect::from_center_size(c, vec2(14.0, 14.0));
                 let resp = ui.interact(dot, ui.scope_id().with(("gallery-dot", d.id, k)), egui::Sense::click());
-                ui.painter().circle_filled(c, 4.0, if k == pos { theme::gray(0x70) } else { theme::gray(0xc8) });
+                ui.painter().circle_filled(c, 4.0, if k == pos { theme::gray(0x70) } else { kn_ui::usertheme::color("text", theme::gray(0xc8)) });
                 if resp.clicked() {
                     go = Some(k);
                 }

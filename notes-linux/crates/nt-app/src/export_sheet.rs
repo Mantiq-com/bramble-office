@@ -110,7 +110,7 @@ pub fn sheet(app: &mut App, ctx: &egui::Context, mut c: Choices) {
         });
         ui.add_space(6.0);
         let mut card = |ui: &mut egui::Ui, title: &str, kind: Kind, body: &mut dyn FnMut(&mut egui::Ui)| {
-            egui::Frame::new().fill(if kn_ui::theme::is_light() { egui::Color32::from_white_alpha(165) } else { egui::Color32::from_white_alpha(10) }).stroke(egui::Stroke::new(1.0, look::line())).corner_radius(10.0).inner_margin(egui::Margin::symmetric(14, 10)).show(ui, |ui| {
+            egui::Frame::new().fill(kn_ui::usertheme::color("control-bg", if kn_ui::theme::is_light() { egui::Color32::from_white_alpha(165) } else { egui::Color32::from_white_alpha(10) })).stroke(egui::Stroke::new(1.0, look::line())).corner_radius(10.0).inner_margin(egui::Margin::symmetric(14, 10)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(title).font(look::regular(13.0)).color(look::text()));

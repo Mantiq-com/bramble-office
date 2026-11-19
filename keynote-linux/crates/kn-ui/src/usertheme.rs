@@ -47,7 +47,12 @@ pub const SETTINGS: &[Setting] = &[
     Setting { key: "canvas-bg", kind: Kind::Color, help: "The area around the page, slide or sheet" },
     Setting { key: "control-bg", kind: Kind::Color, help: "Buttons, text fields and pop-up menus" },
     Setting { key: "control-hover-bg", kind: Kind::Color, help: "A button or menu item under the pointer" },
+    Setting { key: "control-selected-bg", kind: Kind::Color, help: "A toolbar button that's switched on (Format, Document…)" },
     Setting { key: "control-border", kind: Kind::Color, help: "The outline of buttons and fields" },
+    Setting { key: "control-selected-bg", kind: Kind::Color, help: "A toolbar button that is switched on (Format, Document…)" },
+    Setting { key: "disabled", kind: Kind::Color, help: "Icons and labels of buttons that can't be used right now" },
+    Setting { key: "tab-bar-bg", kind: Kind::Color, help: "The bar of document tabs (and Values' sheet tabs)" },
+    Setting { key: "tab-active-bg", kind: Kind::Color, help: "The chosen document tab" },
     Setting { key: "toolbar-button-bg", kind: Kind::Color, help: "The background behind toolbar buttons" },
     Setting { key: "toolbar-button-border", kind: Kind::Color, help: "The outline of toolbar buttons (transparent: none)" },
     Setting { key: "text", kind: Kind::Color, help: "Interface text" },
@@ -577,22 +582,22 @@ pub fn settings_ui(ui: &mut egui::Ui, app: &str) -> bool {
     let themes = list();
     let current = ACTIVE.read().ok().and_then(|a| a.as_ref().map(|p| p.path.clone()));
     let shown = if active() { name() } else { "None".to_string() };
-    ui.horizontal(|ui| {
-        ui.label("Custom theme:");
-        crate::theme::combo("kn-usertheme").selected_text(shown).show_ui(ui, |ui| {
-            if ui.selectable_label(current.is_none(), "None").clicked() {
-                let _ = select(app, None);
-                changed = true;
-            }
-            for (n, p) in &themes {
-                if ui.selectable_label(current.as_deref() == Some(p.as_path()), n).clicked() {
-                    match select(app, Some(p)) {
-                        Ok(()) => changed = true,
-                        Err(e) => set_note(format!("Couldn't use {n}: {e}")),
-                    }
+    // two lines, so it fits a phone: the picker, then Import and See how
+    crate::theme::combo("kn-usertheme").selected_text(shown).width(220.0_f32.min(ui.available_width())).show_ui(ui, |ui| {
+        if ui.selectable_label(current.is_none(), "None").clicked() {
+            let _ = select(app, None);
+            changed = true;
+        }
+        for (n, p) in &themes {
+            if ui.selectable_label(current.as_deref() == Some(p.as_path()), n).clicked() {
+                match select(app, Some(p)) {
+                    Ok(()) => changed = true,
+                    Err(e) => set_note(format!("Couldn't use {n}: {e}")),
                 }
             }
-        });
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
         if ui.button("Import Theme…").clicked() {
             if let Some(f) = crate::files::dialog().add_filter("Theme", &["css", "bramble-theme", "txt"]).pick_file() {
                 match import(&f).and_then(|to| select(app, Some(&to)).map(|_| to)) {
@@ -654,8 +659,8 @@ pub fn guide(ctx: &egui::Context) {
     if !open {
         return;
     }
-    egui::Window::new("Custom themes").open(&mut open).default_width(560.0).default_height(520.0).collapsible(false).show(ctx, |ui| {
-        egui::ScrollArea::vertical().show(ui, |ui| {
+    crate::fitted_window(ctx, "Custom themes", &mut open, 560.0, |ui| {
+        {
             ui.label("A theme is a small text file that changes how the app looks: colours, button shapes, spacing and icons. It works on top of Light / Dark and the colour theme, and only changes what it mentions.");
             ui.add_space(6.0);
             ui.label(crate::theme::bold("Make one"));
@@ -681,23 +686,25 @@ pub fn guide(ctx: &egui::Context) {
             ui.label("#ff9500 · rgb(255, 149, 0) · rgba(0, 0, 0, 20%) · names (white, black, orange, blue…) · transparent\naccent: the colour theme's main colour, so the theme suits every colour theme\ndefault: the built-in colour of that setting\nmix(accent, white, 30%) · tint(accent, 8%): a wash of a colour over the built-in · alpha(black, 20%)");
             ui.add_space(4.0);
             ui.label(crate::theme::bold("Every setting"));
-            egui::Grid::new("kn-usertheme-guide").num_columns(3).striped(true).spacing([10.0, 4.0]).show(ui, |ui| {
-                for st in SETTINGS {
+            // (each setting on two lines: its name and values, then what it does, so it fits a phone)
+            for st in SETTINGS {
+                let kind = match st.kind {
+                    Kind::Color => "colour".to_string(),
+                    Kind::Number => "number".to_string(),
+                    Kind::Pair => "1–2 numbers".to_string(),
+                    Kind::Word(w) => w.join(" | "),
+                };
+                ui.horizontal_wrapped(|ui| {
                     ui.monospace(format!("--{}", st.key));
-                    ui.label(match st.kind {
-                        Kind::Color => "colour".to_string(),
-                        Kind::Number => "number".to_string(),
-                        Kind::Pair => "1–2 numbers".to_string(),
-                        Kind::Word(w) => w.join(" | "),
-                    });
-                    ui.label(st.help);
-                    ui.end_row();
-                }
-            });
+                    ui.label(egui::RichText::new(kind).small().color(crate::theme::TEXT_DIM()));
+                });
+                ui.label(egui::RichText::new(st.help).small());
+                ui.add_space(3.0);
+            }
             ui.add_space(6.0);
             ui.label(crate::theme::bold("What a theme can't do"));
             ui.label("Move, add or remove buttons (use View ▸ Customize Toolbar), draw your own icons, or change your documents: it styles the app around them.");
-        });
+        }
     });
     GUIDE_OPEN.store(open, std::sync::atomic::Ordering::Relaxed);
 }
@@ -738,6 +745,15 @@ mod tests {
     fn nothing_readable_is_an_error() {
         assert!(parse("--colour: red;", Path::new("t.css")).is_err());
         assert!(parse("", Path::new("t.css")).is_ok());
+    }
+
+    #[test]
+    fn ios_orange_example_reads_without_problems() {
+        let (t, problems) = parse(include_str!("../data/themes/ios-orange.css"), Path::new("iOS Orange.css")).unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(t.name(), "iOS Orange");
+        assert_eq!(t.get("toolbar-bg", true), Some("#ffffff"));
+        assert_eq!(t.get("button-shape", false), Some("rounded"));
     }
 
     #[test]

@@ -807,10 +807,10 @@ impl App {
             let r = egui::Rect::from_min_size(full.min + egui::vec2(i as f32 * w, 0.0), egui::vec2(w, full.height()));
             let resp = ui.interact(r, egui::Id::unique(("doc-tab", i)), egui::Sense::click());
             let active = i == self.active_tab;
-            let fill = if active { theme::TOOLBAR_BG() } else if resp.hovered() { theme::gray(0x26) } else { theme::gray(0x1c) };
+            let fill = if active { kn_ui::usertheme::color("tab-active-bg", theme::TOOLBAR_BG()) } else if resp.hovered() { kn_ui::usertheme::color("control-hover-bg", theme::gray(0x26)) } else { kn_ui::usertheme::color("tab-bar-bg", theme::gray(0x1c)) };
             p.rect_filled(r, 0.0, fill);
             if i > 0 {
-                p.line_segment([r.left_top() + egui::vec2(0.0, 5.0), r.left_bottom() - egui::vec2(0.0, 5.0)], egui::Stroke::new(1.0, theme::gray(0x3a)));
+                p.line_segment([r.left_top() + egui::vec2(0.0, 5.0), r.left_bottom() - egui::vec2(0.0, 5.0)], egui::Stroke::new(1.0, kn_ui::usertheme::color("separator", theme::gray(0x3a))));
             }
             let dirty = self.tab_dirty(i);
             let name = format!("{}{}", self.tab_name(i), if dirty { " \u{2014} Edited" } else { "" });
@@ -821,7 +821,7 @@ impl App {
             let ch = ui.interact(cr, egui::Id::unique(("doc-tab-x", i)), egui::Sense::click());
             if resp.hovered() || ch.hovered() {
                 if ch.hovered() {
-                    p.rect_filled(cr, 3.0, theme::gray(0x44));
+                    p.rect_filled(cr, 3.0, kn_ui::usertheme::color("control-hover-bg", theme::gray(0x44)));
                 }
                 let k = 4.0;
                 let st = egui::Stroke::new(1.2, theme::TEXT_DIM());
@@ -905,7 +905,7 @@ impl App {
             let ch = ui.interact(cr, egui::Id::unique(("doc-tab-x", i)), egui::Sense::click());
             if resp.hovered() || ch.hovered() {
                 if ch.hovered() {
-                    p.circle_filled(cr.center(), 8.0, theme::gray(0x44));
+                    p.circle_filled(cr.center(), 8.0, kn_ui::usertheme::color("control-hover-bg", theme::gray(0x44)));
                 }
                 let k = 3.5;
                 let st = egui::Stroke::new(1.2, theme::TEXT_DIM());
@@ -931,7 +931,7 @@ impl App {
                 p.circle_filled(plus.center(), plus.width() / 2.0 - 2.0, Color32::from_white_alpha(if light { 90 } else { 18 }));
             }
         } else {
-            p.circle_filled(plus.center(), plus.width() / 2.0, if pl.hovered() { theme::gray(0x48) } else if light { theme::tint(Color32::from_rgb(0xe8, 0xe8, 0xe8)) } else { theme::tint(Color32::from_rgb(0x35, 0x35, 0x35)) });
+            p.circle_filled(plus.center(), plus.width() / 2.0, if pl.hovered() { kn_ui::usertheme::color("control-hover-bg", theme::gray(0x48)) } else if light { theme::tint(Color32::from_rgb(0xe8, 0xe8, 0xe8)) } else { theme::tint(Color32::from_rgb(0x35, 0x35, 0x35)) });
         }
         let st = egui::Stroke::new(1.4, theme::TEXT());
         p.line_segment([plus.center() - egui::vec2(5.0, 0.0), plus.center() + egui::vec2(5.0, 0.0)], st);
@@ -1901,7 +1901,7 @@ impl App {
         let draw_button = |ui: &mut egui::Ui, what: &str, r: egui::Rect| {
             let resp = ui.interact(r, ui.scope_id().with(("winbtn", what.to_string())), egui::Sense::click());
             let c = r.center();
-            let bg = if resp.hovered() { crate::theme::gray(0x55) } else { crate::theme::gray(0x3c) };
+            let bg = if resp.hovered() { kn_ui::usertheme::color("control-hover-bg", crate::theme::gray(0x55)) } else { kn_ui::usertheme::color("control-bg", crate::theme::gray(0x3c)) };
             ui.painter().circle_filled(c, 11.0, bg);
             let st = egui::Stroke::new(1.3, theme::TEXT());
             match what {
@@ -2305,7 +2305,7 @@ impl App {
                     .y;
             }
             if tabs_h > 0.0 {
-                top_y = egui::Panel::top("tabbar").exact_size(28.0).frame(egui::Frame::new().fill(theme::gray(0x1c)).inner_margin(egui::Margin::ZERO)).show(ui, |ui| self.tab_bar_classic(ui)).response.rect.max.y;
+                top_y = egui::Panel::top("tabbar").exact_size(28.0).frame(egui::Frame::new().fill(kn_ui::usertheme::color("tab-bar-bg", theme::gray(0x1c))).inner_margin(egui::Margin::ZERO)).show(ui, |ui| self.tab_bar_classic(ui)).response.rect.max.y;
             }
             tabs_h = 0.0;
             tb_h = 0.0;

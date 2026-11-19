@@ -59,6 +59,31 @@ pub fn pointer_over_window(ctx: &egui::Context) -> bool {
     ctx.layer_id_at(p).is_some_and(|l| l.order != egui::Order::Background)
 }
 
+/// A Settings-style window that always fits inside the app's window: centred, never wider than
+/// the window (`width` when there's room, narrower on a phone), its contents scrolling when they
+/// are taller than the window. `body` draws the contents.
+pub fn fitted_window<R>(ctx: &egui::Context, title: &str, open: &mut bool, width: f32, body: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+    // (inside the window's own edge, not out in its shadow margin)
+    let area = crate::winframe::inner_rect(ctx).shrink(8.0);
+    let w = width.min(area.width() - 16.0).max(200.0);
+    // (the title bar and frame take ~50 points; the rest scrolls)
+    let body_h = (area.height() - 60.0).max(120.0);
+    egui::Window::new(title)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(area.center())
+        .constrain_to(area)
+        .collapsible(false)
+        .resizable(false)
+        .open(open)
+        .min_width(w)
+        .max_width(w)
+        .show(ctx, |ui| egui::ScrollArea::vertical().max_height(body_h).auto_shrink([false, true]).show(ui, |ui| {
+            ui.set_max_width(w);
+            body(ui)
+        }).inner)
+        .and_then(|r| r.inner)
+}
+
 /// The system's "open this" command for a web address, file or folder (xdg-open on Linux,
 /// open on macOS, start on Windows), ready to spawn.
 pub fn open_command(target: impl AsRef<std::ffi::OsStr>) -> std::process::Command {

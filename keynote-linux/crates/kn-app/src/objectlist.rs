@@ -65,11 +65,11 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
             if selected {
                 p.rect_filled(row.shrink2(egui::vec2(6.0, 1.0)), 6.0, egui::Color32::from_rgb(0x2a, 0x55, 0x9e));
             } else if resp.hovered() {
-                p.rect_filled(row.shrink2(egui::vec2(6.0, 1.0)), 6.0, crate::theme::gray(0x33));
+                p.rect_filled(row.shrink2(egui::vec2(6.0, 1.0)), 6.0, kn_ui::usertheme::color("control-hover-bg", crate::theme::gray(0x33)));
             }
             // icon: text frame "A", list lines for bodies, a picture, a shape
             let ic = egui::Rect::from_center_size(egui::pos2(row.min.x + 30.0, row.center().y), egui::vec2(20.0, 16.0));
-            let col = crate::theme::gray(0xc8);
+            let col = kn_ui::usertheme::color("text", crate::theme::gray(0xc8));
             let st = egui::Stroke::new(1.2, col);
             match (&d.kind, d.placeholder) {
                 (_, Some(kn_model::PlaceholderKind::Body)) => {
@@ -112,7 +112,7 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
                 }
             });
             // a hairline between rows, inset like Keynote's
-            p.line_segment([egui::pos2(row.min.x + 50.0, row.max.y), egui::pos2(row.max.x - 10.0, row.max.y)], egui::Stroke::new(1.0, crate::theme::gray(0x2e)));
+            p.line_segment([egui::pos2(row.min.x + 50.0, row.max.y), egui::pos2(row.max.x - 10.0, row.max.y)], egui::Stroke::new(1.0, kn_ui::usertheme::color("separator", crate::theme::gray(0x2e))));
         }
     });
     ui.add_space(4.0);

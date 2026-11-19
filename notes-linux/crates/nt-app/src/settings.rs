@@ -223,13 +223,13 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     // the window is too short, the content scrolls instead of its last rows being cut off)
     let inner = kn_ui::winframe::inner_rect(ctx).shrink(8.0);
     let max_h = (inner.height() - 48.0).max(120.0);
-    let shown = egui::Window::new("Notes Settings").pivot(egui::Align2::CENTER_TOP).default_pos(inner.center_top() + vec2(0.0, 52.0)).constrain_to(inner).collapsible(false).resizable(false).open(&mut open).min_width(540.0).max_width(540.0).show(ctx, |ui| {
+    let shown = egui::Window::new("Notes Settings").pivot(egui::Align2::CENTER_TOP).default_pos(inner.center_top() + vec2(0.0, 52.0)).constrain_to(inner).collapsible(false).resizable(false).open(&mut open).min_width(540.0_f32.min(inner.width() - 16.0)).max_width(540.0_f32.min(inner.width() - 16.0)).show(ctx, |ui| {
         egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
             ui.horizontal(|ui| {
                 // (the selected tab as Letters': the accent, white text; Notes' paler selection colour
                 // is for text)
                 ui.visuals_mut().selection.bg_fill = theme::ACCENT();
-                ui.visuals_mut().selection.stroke.color = egui::Color32::WHITE;
+                ui.visuals_mut().selection.stroke.color = kn_ui::usertheme::color("selection-text", egui::Color32::WHITE);
                 for (i, name) in ["General", "Appearance", "Sync"].iter().enumerate() {
                     if ui.selectable_label(tab == i, RichText::new(*name).size(13.0)).clicked() {
                         tab = i;

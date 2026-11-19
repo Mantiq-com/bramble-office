@@ -29,7 +29,7 @@ pub(crate) fn title_item(app: &mut App, ui: &mut egui::Ui, name_r: Rect, cy: f32
     let resp = ui.interact(hit, ui.scope_id().with("doc-title"), Sense::click());
     let ny = if dirty { cy - 7.0 } else { cy };
     if resp.hovered() || app.doc_title.is_some() {
-        ui.painter().rect_filled(hit, 8.0, theme::gray(0x3a));
+        ui.painter().rect_filled(hit, 8.0, kn_ui::usertheme::color("control-hover-bg", theme::gray(0x3a)));
         draw(ui.painter(), Rect::from_center_size(pos2(hit.max.x - 14.0, ny + 1.0), vec2(11.0, 11.0)), Icon::ChevronDown, theme::TEXT_DIM());
     }
     ui.painter().text(pos2(name_r.min.x, ny), egui::Align2::LEFT_CENTER, name, font, theme::TEXT());
@@ -70,7 +70,7 @@ pub(crate) fn title_item(app: &mut App, ui: &mut egui::Ui, name_r: Rect, cy: f32
     if let Some((name, dir)) = app.doc_title.clone().as_mut() {
         let area = egui::Area::new(egui::Id::unique("doc-title-popover")).order(egui::Order::Foreground).fixed_pos(pos2(hit.min.x, hit.max.y + 6.0));
         let r = area.show(&ctx, |ui| {
-            egui::Frame::new().fill(theme::gray(0x2c)).stroke(egui::Stroke::new(1.0, theme::gray(0x48))).corner_radius(10).inner_margin(14).shadow(egui::Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(110) }).show(ui, |ui| {
+            egui::Frame::new().fill(kn_ui::usertheme::color("panel-bg", theme::gray(0x2c))).stroke(egui::Stroke::new(1.0, kn_ui::usertheme::color("control-border", theme::gray(0x48)))).corner_radius(10).inner_margin(14).shadow(egui::Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(110) }).show(ui, |ui| {
                 ui.set_width(300.0);
                 egui::Grid::new("doc-title-grid").num_columns(2).spacing([10.0, 10.0]).show(ui, |ui| {
                     ui.label("Name:");
@@ -320,7 +320,7 @@ pub fn title_bar(app: &mut App, ui: &mut egui::Ui) {
     let draw_button = |ui: &mut egui::Ui, what: &str, r: Rect| {
         let resp = ui.interact(r, ui.scope_id().with(("winbtn", what.to_string())), Sense::click());
         let c = r.center();
-        let bg = if resp.hovered() { theme::gray(0x55) } else { theme::gray(0x3c) };
+        let bg = if resp.hovered() { kn_ui::usertheme::color("control-hover-bg", theme::gray(0x55)) } else { kn_ui::usertheme::color("control-bg", theme::gray(0x3c)) };
         ui.painter().circle_filled(c, 11.0, bg);
         let st = Stroke::new(1.3, theme::TEXT());
         match what {

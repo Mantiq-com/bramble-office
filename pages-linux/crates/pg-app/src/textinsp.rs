@@ -177,7 +177,7 @@ fn style_button(app: &mut App, ui: &mut egui::Ui, t: &Target) {
             let gap = ui.spacing().item_spacing.x;
             let w = ((ui.available_width() - gap) / 2.0).max(40.0);
             let button = |ui: &mut egui::Ui, label: &str, tip: &str| {
-                ui.add(egui::Button::new(RichText::new(label).size(13.0)).min_size(egui::vec2(w, 26.0)).corner_radius(7).fill(theme::gray(0x38))).on_hover_text(tip).clicked()
+                ui.add(egui::Button::new(RichText::new(label).size(13.0)).min_size(egui::vec2(w, 26.0)).corner_radius(7).fill(kn_ui::usertheme::color("control-bg", theme::gray(0x38)))).on_hover_text(tip).clicked()
             };
             if button(ui, "Update", "Change the style to match this text") {
                 update = true;
@@ -280,7 +280,7 @@ fn style_tab(app: &mut App, ui: &mut egui::Ui, t: &Target) {
             let states = [cs.bold, cs.italic, cs.underline, cs.strike];
             let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::hover());
             let p = ui.painter().clone();
-            p.rect_filled(rect, 7.0, theme::gray(0x33));
+            p.rect_filled(rect, 7.0, kn_ui::usertheme::color("control-bg", theme::gray(0x33)));
             let cw = rect.width() / 4.0;
             for (i, (lab, on)) in ["B", "I", "U", "S"].iter().zip(states).enumerate() {
                 let r = egui::Rect::from_min_size(egui::pos2(rect.min.x + cw * i as f32, rect.min.y), egui::vec2(cw, rect.height()));
@@ -289,9 +289,9 @@ fn style_tab(app: &mut App, ui: &mut egui::Ui, t: &Target) {
                 if on {
                     p.rect_filled(r.shrink(1.0), 6.0, theme::ACCENT());
                 } else if resp.hovered() {
-                    p.rect_filled(r.shrink(2.0), 5.0, theme::gray(0x40));
+                    p.rect_filled(r.shrink(2.0), 5.0, kn_ui::usertheme::color("control-hover-bg", theme::gray(0x40)));
                 }
-                let ink = if on { Color32::WHITE } else { theme::gray(0xee) };
+                let ink = if on { kn_ui::usertheme::color("text", Color32::WHITE) } else { kn_ui::usertheme::color("text", theme::gray(0xee)) };
                 let font = if i == 0 { egui::FontId::new(15.0, egui::FontFamily::Name("bold".into())) } else { egui::FontId::proportional(15.0) };
                 let g = p.layout_no_wrap(lab.to_string(), font, ink);
                 let pos = r.center() - g.size() / 2.0;

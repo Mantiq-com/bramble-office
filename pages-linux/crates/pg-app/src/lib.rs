@@ -87,14 +87,16 @@ pub fn run() -> eframe::Result {
     if !system_title_bar {
         kn_ui::winframe::request_margin();
     }
+    // CS_SIZE=WxH: the window's size (checks of small windows)
+    let size = std::env::var("CS_SIZE").ok().and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse::<f32>().ok()?, h.parse::<f32>().ok()?]))).unwrap_or([1360.0, 900.0]);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_decorations(system_title_bar)
             .with_transparent(!system_title_bar || cfg!(target_os = "linux"))
             .with_title("Letters")
             .with_app_id(std::env::var("FLATPAK_ID").unwrap_or_else(|_| "letters".into())) // (in a Flatpak, its app id, so the desktop finds the icon)
-            .with_inner_size([1360.0, 900.0])
-            .with_min_inner_size([700.0, 450.0])
+            .with_inner_size(size)
+            .with_min_inner_size([size[0].min(700.0), size[1].min(450.0)])
             .with_icon(app_icon())
             .with_drag_and_drop(true),
         ..Default::default()
