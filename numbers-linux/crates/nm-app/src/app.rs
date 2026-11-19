@@ -2614,6 +2614,12 @@ fn parse_script(s: &str) -> std::collections::VecDeque<Vec<egui::Event>> {
                 out.push_back(vec![Event::ModifiersChanged(Modifiers::NONE)]);
                 out.push_back(vec![]);
             }
+            // the pointer moved there, no click (hover states)
+            ("move", [x, y]) => {
+                out.push_back(vec![Event::PointerMoved(Pos2::new(*x, *y))]);
+                out.push_back(vec![]);
+                out.push_back(vec![]);
+            }
             ("click", [x, y]) | ("dclick", [x, y]) => {
                 let p = Pos2::new(*x, *y);
                 out.push_back(vec![Event::PointerMoved(p)]);
