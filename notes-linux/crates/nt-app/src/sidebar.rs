@@ -380,7 +380,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, top_pad: f32) {
             }
         }
     });
-    strip_material(ui, strip, &drawn, sc.offset > 0.5, focused);
+    // (translucent panes: what's under the strip, really blurred, from captures of the rows)
+    let real_blur = kn_ui::glass::translucent_panes() && std::env::var_os("NT_NOREALBLUR").is_none();
+    if real_blur {
+        capture::update(ui.ctx(), area, strip, sc.offset, &drawn);
+    }
+    strip_material(ui, strip, &drawn, sc.offset > 0.5, focused, if real_blur { capture::blurred(ui.ctx(), strip, sc.offset) } else { None });
     app.sidebar_scroll = sc;
     if let Some(k) = toggle {
         if !app.collapsed.remove(&k) {
@@ -429,7 +434,7 @@ fn folder_menu(app: &App, ui: &mut egui::Ui, place: &Place, folder: Option<&str>
 /// so it goes from strongly blurred to sharp with no line. Each row's highlight, icon and name
 /// are Gaussian blurs of their shapes (the sidebar has no picture to blur). The strip takes the
 /// clicks, so nothing under the toolbar is clicked.
-fn strip_material(ui: &egui::Ui, strip: Rect, drawn: &[(Rect, bool)], scrolled: bool, focused: bool) {
+fn strip_material(ui: &egui::Ui, strip: Rect, drawn: &[(Rect, bool)], scrolled: bool, focused: bool, blurred: Option<egui::TextureId>) {
     if strip.height() <= 0.0 {
         return;
     }
@@ -453,11 +458,23 @@ fn strip_material(ui: &egui::Ui, strip: Rect, drawn: &[(Rect, bool)], scrolled: 
     if kn_ui::glass::translucent_panes() {
         if scrolled {
             let n = 24;
+            // the rows under the strip, blurred (capture.rs), fading to the sharp rows at its
+            // foot; then a lighter frost over them, so they read as behind frosted glass
+            if let Some(tex) = blurred {
+                for k in 0..n {
+                    let (t0, t1) = (k as f32 / n as f32, (k + 1) as f32 / n as f32);
+                    let slice = Rect::from_min_max(pos2(strip.min.x, strip.min.y + strip.height() * t0), pos2(strip.max.x, strip.min.y + strip.height() * t1));
+                    let a = mask(slice.center().y);
+                    let uv = Rect::from_min_max(pos2(0.0, t0), pos2(1.0, t1));
+                    p.add(egui::epaint::RectShape::filled(slice, 0.0, Color32::WHITE.gamma_multiply(a)).with_texture(tex, uv));
+                }
+            }
+            let frost = if blurred.is_some() { 0.45 } else { 1.0 };
             for k in 0..n {
                 let y0 = strip.min.y + strip.height() * k as f32 / n as f32;
                 let y1 = strip.min.y + strip.height() * (k + 1) as f32 / n as f32;
                 let slice = Rect::from_min_max(pos2(strip.min.x, y0), pos2(strip.max.x, y1));
-                kn_ui::glass::pane_background_in(ui.ctx(), &p, slice, look::sidebar_bg(), egui::CornerRadius::ZERO, mask((y0 + y1) / 2.0));
+                kn_ui::glass::pane_background_in(ui.ctx(), &p, slice, look::sidebar_bg(), egui::CornerRadius::ZERO, mask((y0 + y1) / 2.0) * frost);
             }
         }
     }
@@ -477,7 +494,7 @@ fn strip_material(ui: &egui::Ui, strip: Rect, drawn: &[(Rect, bool)], scrolled: 
         }
     }
     p.add(egui::Shape::mesh(fill));
-    // (the rows' blurred shapes are for the solid grey strip; over the frost they streaked)
+    // (the rows' blob "blur" is for the solid grey strip; over the frost it smears into bars)
     if !scrolled || kn_ui::glass::translucent_panes() {
         return;
     }
@@ -513,4 +530,165 @@ fn is_within(app: &App, f: &str, ancestor: &str) -> bool {
         at = app.folder(&p).and_then(|x| x.parent.clone());
     }
     false
+}
+
+/// A real blur of the rows under the toolbar's strip (translucent panes). egui draws straight to
+/// the screen, so there's no picture of the rows to blur: the finished frame is captured
+/// (Context::request_screenshot) whenever the sidebar scrolls, the rows seen clear of the strip are
+/// kept by their place in the list, and the strip shows that copy of what's under it now,
+/// blurred. Rows only reach the strip by scrolling up from below it, so they've been seen; what
+/// hasn't (a jump) falls back to the plain fade until it has.
+mod capture {
+    use egui::{ColorImage, Rect};
+    use std::sync::{Arc, Mutex};
+
+    /// One capture's frame: the sidebar's rect, the strip's foot, the scroll offset, the scale.
+    #[derive(Clone, Copy, PartialEq)]
+    struct Meta {
+        area: Rect,
+        strip_bottom: f32,
+        offset: f32,
+        ppp: f32,
+    }
+
+    #[derive(Default)]
+    struct Cache {
+        /// The rows by their place in the list (content pixels), and which rows of it are known.
+        img: Option<ColorImage>,
+        known: Vec<bool>,
+        /// What the copy is of: width in pixels, scale, the rows' layout.
+        key: (usize, u32, u64),
+        /// The last capture asked for (so a still sidebar isn't captured again).
+        asked: Option<(Meta, u64)>,
+        /// The blurred strip: its texture and what it was made from.
+        tex: Option<egui::TextureHandle>,
+        made: Option<(i64, u64)>,
+        /// Bumped when the copy changes.
+        version: u64,
+    }
+
+    thread_local! {
+        static CACHE: std::cell::RefCell<Cache> = std::cell::RefCell::new(Cache::default());
+    }
+    static ARRIVED: Mutex<Option<(Arc<ColorImage>, Meta)>> = Mutex::new(None);
+    /// This frame's sidebar (set as it's drawn): a capture is of the frame it's taken in, which
+    /// is a frame after the one that asked, when the list may have moved on.
+    static FRAME: Mutex<Option<Meta>> = Mutex::new(None);
+
+    /// The rows' layout, roughly: their count, heights and which is selected (a change drops the
+    /// copy).
+    fn layout_key(drawn: &[(Rect, bool)]) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        drawn.len().hash(&mut h);
+        for (r, sel) in drawn {
+            (r.height() as i32, *sel).hash(&mut h);
+        }
+        h.finish()
+    }
+
+    /// Each frame: take in a capture that arrived, and ask for one when the sidebar has moved.
+    pub fn update(ctx: &egui::Context, area: Rect, strip: Rect, offset: f32, drawn: &[(Rect, bool)]) {
+        let ppp = ctx.pixels_per_point();
+        let w = (area.width() * ppp).round().max(1.0) as usize;
+        let lk = layout_key(drawn);
+        let meta = Meta { area, strip_bottom: strip.max.y, offset, ppp };
+        if let Ok(mut f) = FRAME.lock() {
+            *f = Some(meta);
+        }
+        CACHE.with_borrow_mut(|c| {
+            let key = (w, (ppp * 100.0) as u32, lk);
+            if c.key != key {
+                *c = Cache { key, ..Default::default() };
+            }
+            if let Some((img, m)) = ARRIVED.lock().ok().and_then(|mut a| a.take()) {
+                // (a popover or menu over the rows would be copied too: not taken then)
+                if m.ppp == ppp && m.area == area && !egui::Popup::is_any_open(ctx) {
+                    take_in(c, &img, m, w);
+                }
+            }
+            if c.asked.is_none_or(|(a, k)| a != meta || k != lk) {
+                c.asked = Some((meta, lk));
+                ctx.request_screenshot(move |img| {
+                    let shown = FRAME.lock().ok().and_then(|f| *f).unwrap_or(meta);
+                    if let Ok(mut a) = ARRIVED.lock() {
+                        *a = Some((img, shown));
+                    }
+                });
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    /// Copies the rows a capture shows clear of the strip into the copy, at their list place.
+    fn take_in(c: &mut Cache, img: &ColorImage, m: Meta, w: usize) {
+        let [iw, ih] = img.size;
+        let x0 = (m.area.min.x * m.ppp).round().max(0.0) as usize;
+        let y_top = (m.strip_bottom * m.ppp).ceil().max(0.0) as usize;
+        let y_bot = ((m.area.max.y * m.ppp).floor() as usize).min(ih);
+        if x0 + w > iw || y_top >= y_bot {
+            return;
+        }
+        // content pixel row of a screen pixel row
+        let content = |y: usize| ((y as f32 / m.ppp - m.area.min.y + m.offset) * m.ppp).round() as i64;
+        let need = content(y_bot - 1).max(0) as usize + 1;
+        let img_c = c.img.get_or_insert_with(|| ColorImage::new([w, need], vec![egui::Color32::TRANSPARENT; w * need]));
+        if img_c.size[1] < need {
+            img_c.pixels.resize(w * need, egui::Color32::TRANSPARENT);
+            img_c.size[1] = need;
+            c.known.resize(need, false);
+        }
+        c.known.resize(img_c.size[1], false);
+        for y in y_top..y_bot {
+            let cy = content(y);
+            if cy < 0 {
+                continue;
+            }
+            let cy = cy as usize;
+            img_c.pixels[cy * w..cy * w + w].copy_from_slice(&img.pixels[y * iw + x0..y * iw + x0 + w]);
+            c.known[cy] = true;
+        }
+        c.version += 1;
+    }
+
+    /// The strip's rows blurred, as a texture over the whole strip (None: not all of them seen).
+    pub fn blurred(ctx: &egui::Context, strip: Rect, offset: f32) -> Option<egui::TextureId> {
+        let ppp = ctx.pixels_per_point();
+        CACHE.with_borrow_mut(|c| {
+            let img = c.img.as_ref()?;
+            let w = img.size[0];
+            // (a margin below, so the blur's foot has what's under it to draw from)
+            const R: f32 = 10.0;
+            let top = ((strip.min.y - strip.min.y + offset - R) * ppp).round() as i64;
+            let start = ((offset) * ppp).round() as i64;
+            let h = (strip.height() * ppp).round() as i64;
+            let bottom = start + h + (R * ppp) as i64;
+            let first = top.max(0);
+            if bottom as usize > img.size[1] || !(start.max(0)..bottom).all(|y| c.known.get(y as usize).copied().unwrap_or(false)) {
+                return None;
+            }
+            if c.made != Some((start, c.version)) || c.tex.is_none() {
+                let rows = (bottom - first) as usize;
+                let mut crop = ColorImage::new([w, rows], vec![egui::Color32::TRANSPARENT; w * rows]);
+                for y in 0..rows {
+                    let sy = first as usize + y;
+                    let src = if c.known[sy] { sy } else { start as usize };
+                    crop.pixels[y * w..y * w + w].copy_from_slice(&img.pixels[src * w..src * w + w]);
+                }
+                let r = (R * ppp).round() as usize;
+                let b = kn_ui::glass::box_blur(&crop, (r / 2).max(1), 3);
+                // the part over the strip itself
+                let off = (start - first) as usize;
+                let hh = (h as usize).min(rows - off);
+                let mut out = ColorImage::new([w, hh], vec![egui::Color32::TRANSPARENT; w * hh]);
+                out.pixels.copy_from_slice(&b.pixels[off * w..off * w + w * hh]);
+                match c.tex.as_mut() {
+                    Some(t) => t.set(out, egui::TextureOptions::LINEAR),
+                    None => c.tex = Some(ctx.load_texture("sidebar-strip-blur", out, egui::TextureOptions::LINEAR)),
+                }
+                c.made = Some((start, c.version));
+            }
+            c.tex.as_ref().map(|t| t.id())
+        })
+    }
 }
