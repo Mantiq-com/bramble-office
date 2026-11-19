@@ -477,7 +477,8 @@ fn strip_material(ui: &egui::Ui, strip: Rect, drawn: &[(Rect, bool)], scrolled: 
         }
     }
     p.add(egui::Shape::mesh(fill));
-    if !scrolled {
+    // (the rows' blurred shapes are for the solid grey strip; over the frost they streaked)
+    if !scrolled || kn_ui::glass::translucent_panes() {
         return;
     }
     let text = look::text().gamma_multiply(0.30);
