@@ -1535,7 +1535,18 @@ impl App {
         // menus in the screen's menu bar)
         let title_h = if std::env::var_os("NT_NOTITLE").is_some() { 0.0 } else { crate::chrome::TITLE_H };
         let title = Rect::from_min_size(window.min, vec2(window.width(), title_h));
-        p.rect_filled(title, egui::CornerRadius { nw: r, ne: r, sw: 0, se: 0 }, look::header_bg());
+        // (translucent panes: the sidebar's frost runs up through the title row over its column, as
+        // the Mac's full-height sidebar; the row's grey only right of it)
+        let sw_title = (self.sidebar_w * sidebar_slide(&ctx, self.show_sidebar)).round();
+        if kn_ui::glass::translucent_panes() && sw_title > 0.0 {
+            let left = Rect::from_min_max(title.min, pos2(title.min.x + sw_title, title.max.y));
+            let mut pane = ui.new_child(egui::UiBuilder::new().max_rect(left).id_salt("title-frost"));
+            pane.set_clip_rect(left.intersect(ui.clip_rect()));
+            kn_ui::glass::pane_background_rounded(&pane, look::sidebar_bg(), egui::CornerRadius { nw: r, ..Default::default() });
+            p.rect_filled(Rect::from_min_max(pos2(left.max.x, title.min.y), title.max), egui::CornerRadius { ne: r, ..Default::default() }, look::header_bg());
+        } else {
+            p.rect_filled(title, egui::CornerRadius { nw: r, ne: r, sw: 0, se: 0 }, look::header_bg());
+        }
         ui.scope_builder(egui::UiBuilder::new().max_rect(title.shrink2(vec2(6.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
             if title_h == 0.0 {
             } else if integrated {

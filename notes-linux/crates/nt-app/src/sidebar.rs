@@ -447,9 +447,22 @@ fn strip_material(ui: &egui::Ui, strip: Rect, drawn: &[(Rect, bool)], scrolled: 
         let t = (((y - strip.min.y) / strip.height() - 0.3) / 0.7).clamp(0.0, 1.0);
         1.0 - t * t * (3.0 - 2.0 * t)
     };
+    // translucent panes: the strip is the pane's own frosted material, fading out the same way
+    // (in slices); at rest nothing is under it, so nothing is drawn: the pane shows through as it
+    // does everywhere else, the same before and after scrolling
+    if kn_ui::glass::translucent_panes() {
+        if scrolled {
+            let n = 24;
+            for k in 0..n {
+                let y0 = strip.min.y + strip.height() * k as f32 / n as f32;
+                let y1 = strip.min.y + strip.height() * (k + 1) as f32 / n as f32;
+                let slice = Rect::from_min_max(pos2(strip.min.x, y0), pos2(strip.max.x, y1));
+                kn_ui::glass::pane_background_in(ui.ctx(), &p, slice, look::sidebar_bg(), egui::CornerRadius::ZERO, mask((y0 + y1) / 2.0));
+            }
+        }
+    }
     // (at rest nothing is under it: just the sidebar's grey, which is what's there anyway)
-    // (translucent: the frost's strength, so the strip doesn't lay solid grey over the backdrop)
-    let bg = if kn_ui::glass::translucent_panes() { look::sidebar_bg().gamma_multiply(if kn_ui::theme::is_light() { 0.86 } else { 0.64 }) } else { look::sidebar_bg() };
+    let bg = if kn_ui::glass::translucent_panes() { Color32::TRANSPARENT } else { look::sidebar_bg() };
     let mut fill = egui::Mesh::default();
     let rows = 24;
     for k in 0..=rows {
