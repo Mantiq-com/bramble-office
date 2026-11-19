@@ -199,7 +199,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
         let (l, s) = (&mut app.look, &mut app.settings);
         match tab {
             0 => {
-                egui::Grid::new("settings-general").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+                kn_ui::settings_grid(ui, "settings-general", [16.0, 8.0], |ui| {
                     ui.label("Appearance:");
                     ui.horizontal(|ui| {
                         ui.radio_value(&mut l.dark, false, "Light");
@@ -307,7 +307,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
                 });
             }
             1 => {
-                egui::Grid::new("settings-rulers").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+                kn_ui::settings_grid(ui, "settings-rulers", [16.0, 8.0], |ui| {
                     ui.label("Ruler Units:");
                     let names = ["Centimeters", "Inches", "Points", "Millimeters"];
                     theme::combo("ruler-units").selected_text(names[s.ruler_units as usize]).show_ui(ui, |ui| {
@@ -328,7 +328,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
             }
             3 => app.sync.settings_ui(ui),
             _ => {
-                egui::Grid::new("settings-autocorrect").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+                kn_ui::settings_grid(ui, "settings-autocorrect", [16.0, 8.0], |ui| {
                     ui.label("Formatting:");
                     ui.vertical(|ui| {
                         theme::checkbox(ui, &mut s.smart_quotes, "Use smart quotes “ ”");

@@ -84,6 +84,21 @@ pub fn fitted_window<R>(ctx: &egui::Context, title: &str, open: &mut bool, width
         .and_then(|r| r.inner)
 }
 
+/// A Settings pane's two columns (labels, then their controls); narrower than a phone's width,
+/// each label sits above its control instead, so nothing runs off the edge. Use as egui::Grid:
+/// rows end with `ui.end_row()`.
+pub fn settings_grid<R>(ui: &mut egui::Ui, id: &str, spacing: [f32; 2], body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    if ui.available_width() < 470.0 {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = spacing[1].max(4.0);
+            body(ui)
+        })
+        .inner
+    } else {
+        egui::Grid::new(id).num_columns(2).spacing(spacing).show(ui, body).inner
+    }
+}
+
 /// The system's "open this" command for a web address, file or folder (xdg-open on Linux,
 /// open on macOS, start on Windows), ready to spawn.
 pub fn open_command(target: impl AsRef<std::ffi::OsStr>) -> std::process::Command {

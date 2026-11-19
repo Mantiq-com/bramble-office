@@ -295,7 +295,7 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
         let s = &mut app.settings;
         match tab {
             0 => {
-                egui::Grid::new("settings-general").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+                kn_ui::settings_grid(ui, "settings-general", [16.0, 8.0], |ui| {
                     ui.label("Appearance:");
                     ui.horizontal(|ui| {
                         ui.radio_value(&mut s.dark, false, "Light");
@@ -386,7 +386,7 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
                 });
             }
             1 => {
-                egui::Grid::new("settings-show").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+                kn_ui::settings_grid(ui, "settings-show", [16.0, 8.0], |ui| {
                     ui.label("Presentation:");
                     ui.vertical(|ui| {
                         ui.radio_value(&mut s.play_in_window, false, "Play in full screen");
@@ -406,7 +406,7 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
             3 => crate::remote::settings_tab(ui),
             4 => app.sync.settings_ui(ui),
             _ => {
-                egui::Grid::new("settings-rulers").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+                kn_ui::settings_grid(ui, "settings-rulers", [16.0, 8.0], |ui| {
                     ui.label("Ruler Units:");
                     let names = ["Points", "Inches", "Centimeters", "Percent"];
                     crate::theme::combo("ruler-units").selected_text(names[s.ruler_units as usize]).show_ui(ui, |ui| {

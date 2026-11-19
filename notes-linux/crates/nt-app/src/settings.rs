@@ -457,7 +457,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     sy.save();
                 }
             } else {
-                egui::Grid::new("settings-look").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
+                kn_ui::settings_grid(ui, "settings-look", [16.0, 10.0], |ui| {
                     ui.label(RichText::new("Appearance:").font(look::regular(13.0)));
                     ui.horizontal(|ui| {
                         ui.radio_value(&mut l.dark, false, "Light");
