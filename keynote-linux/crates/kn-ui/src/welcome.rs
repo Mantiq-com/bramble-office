@@ -120,10 +120,15 @@ fn read_preview(app: &str, path: &Path, render: Option<fn(&Path) -> Option<Vec<u
     Some(bytes)
 }
 
+/// Room on each side of a card's picture for its rings and shadow.
+const CARD_PAD: f32 = 6.0;
+
 /// A card: picture (or a drawn tile) with a name under it; selected / hover rings.
 fn card(ui: &mut egui::Ui, tex: Option<&egui::TextureHandle>, draw: Option<&dyn Fn(&egui::Painter, Rect)>, name: &str, size: egui::Vec2, selected: bool) -> egui::Response {
-    let (r, resp) = ui.allocate_exact_size(size + vec2(0.0, 24.0), Sense::click());
-    let pic = Rect::from_min_size(r.min, size);
+    // (room round the picture for its hover / selected rings and shadow: a scrolling row clips
+    // whatever is drawn outside what each card takes, which cut the rings off at its edges)
+    let (r, resp) = ui.allocate_exact_size(size + vec2(2.0 * CARD_PAD, 24.0 + 2.0 * CARD_PAD), Sense::click());
+    let pic = Rect::from_min_size(r.min + vec2(CARD_PAD, CARD_PAD), size);
     let p = ui.painter();
     p.add(egui::epaint::Shadow { offset: [0, 2], blur: 8, spread: 0, color: Color32::from_black_alpha(if theme::is_light() { 28 } else { 60 }) }.as_shape(pic, 6.0));
     match (tex, draw) {
@@ -253,7 +258,7 @@ pub fn show(ui: &mut egui::Ui, spec: &Spec) -> Option<Action> {
                 recent_top = Some(section(ui, "Recent"));
                 egui::ScrollArea::horizontal().id_salt(("welcome-recent", spec.id)).auto_shrink([false, true]).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 18.0;
+                        ui.spacing_mut().item_spacing.x = 18.0 - 2.0 * CARD_PAD;
                         for path in recent {
                             let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                             let tex = preview_image(&ctx, spec.id, path, spec.render);
@@ -268,7 +273,7 @@ pub fn show(ui: &mut egui::Ui, spec: &Spec) -> Option<Action> {
             }
             templates_top = Some(section(ui, spec.section));
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(18.0, 16.0);
+                ui.spacing_mut().item_spacing = vec2(18.0 - 2.0 * CARD_PAD, 16.0 - 2.0 * CARD_PAD);
                 for (i, t) in spec.templates.iter().enumerate() {
                     let draw = |p: &egui::Painter, r: Rect| (spec.draw)(p, r, i);
                     let resp = card(ui, t.preview.as_ref(), Some(&draw), &t.name, spec.tile, t.name == selected);
