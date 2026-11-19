@@ -18,7 +18,7 @@
 
   /* rounded squares, not pills */
   --button-shape: rounded;
-  --button-radius: 9;
+  --button-radius: 10;
   --control-radius: 8;
 
   /* a soft shadow around the page instead of the hard line */
@@ -26,13 +26,14 @@
 }
 
 @light {
-  /* white toolbar; buttons sit on it without a fill of their own, a light grey square when
-     hovered, a slightly deeper one when switched on (Format, Document) */
+  /* white toolbar; buttons sit on it without a fill of their own. As iOS's tinted buttons:
+     a light wash of orange behind a button that's switched on (Format, Document), a fainter
+     one under the pointer */
   --toolbar-bg: #ffffff;
   --toolbar-button-bg: transparent;
   --toolbar-button-border: transparent;
-  --control-hover-bg: #f0f0f2;
-  --control-selected-bg: #e5e5ea;
+  --control-hover-bg: alpha(accent, 10%);
+  --control-selected-bg: alpha(accent, 18%);
 
   /* iOS's light greys around the page and in the side panels */
   --canvas-bg: #f2f2f7;
@@ -46,8 +47,8 @@
   --toolbar-bg: #1c1c1e;
   --toolbar-button-bg: transparent;
   --toolbar-button-border: transparent;
-  --control-hover-bg: #2c2c2e;
-  --control-selected-bg: #3a3a3c;
+  --control-hover-bg: alpha(accent, 14%);
+  --control-selected-bg: alpha(accent, 24%);
   --canvas-bg: #000000;
   --sidebar-bg: #1c1c1e;
   --panel-bg: #1c1c1e;

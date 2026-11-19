@@ -65,23 +65,47 @@ pub fn pointer_over_window(ctx: &egui::Context) -> bool {
 pub fn fitted_window<R>(ctx: &egui::Context, title: &str, open: &mut bool, width: f32, body: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
     // (inside the window's own edge, not out in its shadow margin)
     let area = crate::winframe::inner_rect(ctx).shrink(8.0);
-    let w = width.min(area.width() - 16.0).max(200.0);
+    // (the content's width: room left for the window's own margins and outline on each side)
+    let m = ctx.global_style().spacing.window_margin.sum().x + 4.0;
+    let w = width.min(area.width() - m).max(200.0);
     // (the title bar and frame take ~50 points; the rest scrolls)
     let body_h = (area.height() - 60.0).max(120.0);
-    egui::Window::new(title)
+    let mut close = false;
+    let out = egui::Window::new(title)
+        // (its own header, not egui's title bar: egui sized that from the last frame's content, so
+        // on some widths it stopped short of the frame and the × sat inside the edge)
+        .title_bar(false)
         .pivot(egui::Align2::CENTER_CENTER)
         .default_pos(area.center())
         .constrain_to(area)
         .collapsible(false)
         .resizable(false)
-        .open(open)
         .min_width(w)
         .max_width(w)
-        .show(ctx, |ui| egui::ScrollArea::vertical().max_height(body_h).auto_shrink([false, true]).show(ui, |ui| {
-            ui.set_max_width(w);
-            body(ui)
-        }).inner)
-        .and_then(|r| r.inner)
+        .show(ctx, |ui| {
+            ui.set_width(w);
+            let (r, _) = ui.allocate_exact_size(egui::vec2(w, 30.0), egui::Sense::hover());
+            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, title, egui::FontId::proportional(16.0), crate::theme::TEXT());
+            let x = egui::Rect::from_center_size(egui::pos2(r.right() - 12.0, r.center().y), egui::vec2(24.0, 24.0));
+            let xr = ui.interact(x, ui.id().with("fitted-close"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            if xr.hovered() {
+                ui.painter().circle_filled(x.center(), 12.0, crate::usertheme::color("control-hover-bg", crate::theme::gray(0x44)));
+            }
+            let (c, k) = (x.center(), 5.0);
+            let st = egui::Stroke::new(1.5, crate::theme::TEXT_DIM());
+            ui.painter().line_segment([c + egui::vec2(-k, -k), c + egui::vec2(k, k)], st);
+            ui.painter().line_segment([c + egui::vec2(-k, k), c + egui::vec2(k, -k)], st);
+            close |= xr.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+            ui.separator();
+            // (a floating scroll bar, over the content as on macOS / iOS: it adds no width)
+            ui.spacing_mut().scroll.floating = true;
+            egui::ScrollArea::vertical().max_height(body_h - 40.0).auto_shrink([false, true]).show(ui, |ui| body(ui)).inner
+        })
+        .and_then(|r| r.inner);
+    if close {
+        *open = false;
+    }
+    out
 }
 
 /// A Settings pane's two columns (labels, then their controls); narrower than a phone's width,
