@@ -173,6 +173,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
     }
     let mut open = true;
     let (look0, s0) = (app.look.clone(), app.settings.clone());
+    let mut theme_changed = false;
     let key = egui::Id::unique("settings-tab");
     let mut tab: usize = ctx.data(|d| d.get_temp(key)).unwrap_or(0);
     egui::Window::new("Settings").pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).collapsible(false).resizable(false).open(&mut open).min_width(500.0).show(ctx, |ui| {
@@ -226,6 +227,9 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
                         theme::checkbox(ui, &mut l.translucent_panes, "Translucent inspector");
                         theme::checkbox(ui, &mut l.classic_look, "Classic look (toolbar strip)");
                     });
+                    ui.end_row();
+                    ui.label("Theme:");
+                    ui.vertical(|ui| theme_changed |= kn_ui::usertheme::settings_ui(ui, "values"));
                     ui.end_row();
                     ui.label("Scaling:");
                     kn_ui::scale::combo(ui, "ui-scale", &mut s.ui_scale);
@@ -312,7 +316,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
     });
     ctx.data_mut(|d| d.insert_temp(key, tab));
     app.show_settings = open;
-    if app.look != look0 {
+    if app.look != look0 || theme_changed {
         app.look.apply(ctx);
         app.look.save();
     }

@@ -208,6 +208,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     }
     let mut open = true;
     let (look0, s0) = (app.look.clone(), app.settings.clone());
+    let mut theme_changed = false;
     let key = egui::Id::new("settings-tab");
     let mut tab: usize = ctx.data(|d| d.get_temp(key)).unwrap_or(0);
     let accounts: Vec<(String, String)> = app.library.accounts.iter().map(|a| (a.id.clone(), crate::app::account_label(a))).collect();
@@ -493,6 +494,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         theme::checkbox(ui, &mut l.translucent_panes, "Translucent panes");
                     });
                     ui.end_row();
+                    ui.label(RichText::new("Theme:").font(look::regular(13.0)));
+                    ui.vertical(|ui| theme_changed |= kn_ui::usertheme::settings_ui(ui, "bramble-notes"));
+                    ui.end_row();
                     ui.label(RichText::new("Scaling:").font(look::regular(13.0)));
                     kn_ui::scale::combo(ui, "ui-scale", &mut s.ui_scale);
                     ui.end_row();
@@ -557,7 +561,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     }
     ctx.data_mut(|d| d.insert_temp(key, tab));
     app.show_settings = open;
-    if app.look != look0 {
+    if app.look != look0 || theme_changed {
         app.look.apply(ctx);
         app.look.save();
     }

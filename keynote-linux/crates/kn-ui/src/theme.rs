@@ -72,23 +72,23 @@ fn from_hsl(h: f32, s: f32, l: f32) -> Color32 {
 // The interface palette (Keynote 15.4 dark and light appearances).
 #[allow(non_snake_case)]
 pub fn CANVAS_BG() -> Color32 {
-    pick(Color32::from_rgb(0x15, 0x15, 0x15), Color32::from_rgb(0xeb, 0xeb, 0xeb))
+    crate::usertheme::color("canvas-bg", pick(Color32::from_rgb(0x15, 0x15, 0x15), Color32::from_rgb(0xeb, 0xeb, 0xeb)))
 }
 #[allow(non_snake_case)]
 pub fn PANEL_BG() -> Color32 {
-    pick(Color32::from_rgb(0x23, 0x23, 0x23), Color32::from_rgb(0xe8, 0xe8, 0xe8))
+    crate::usertheme::color("panel-bg", pick(Color32::from_rgb(0x23, 0x23, 0x23), Color32::from_rgb(0xe8, 0xe8, 0xe8)))
 }
 #[allow(non_snake_case)]
 pub fn SIDEBAR_BG() -> Color32 {
-    pick(Color32::from_rgb(0x22, 0x22, 0x22), Color32::from_rgb(0xe8, 0xe8, 0xe8))
+    crate::usertheme::color("sidebar-bg", pick(Color32::from_rgb(0x22, 0x22, 0x22), Color32::from_rgb(0xe8, 0xe8, 0xe8)))
 }
 #[allow(non_snake_case)]
 pub fn TOOLBAR_BG() -> Color32 {
-    pick(Color32::from_rgb(0x2b, 0x2b, 0x2b), Color32::from_rgb(0xf0, 0xf0, 0xf0))
+    crate::usertheme::color("toolbar-bg", pick(Color32::from_rgb(0x2b, 0x2b, 0x2b), Color32::from_rgb(0xf0, 0xf0, 0xf0)))
 }
 #[allow(non_snake_case)]
 pub fn CONTROL_BG() -> Color32 {
-    pick(Color32::from_rgb(0x3a, 0x3a, 0x3c), Color32::WHITE)
+    crate::usertheme::color("control-bg", pick(Color32::from_rgb(0x3a, 0x3a, 0x3c), Color32::WHITE))
 }
 /// Colour themes (the same as ChordPro Presenter's): id, name, main colour, accent. Keydeck's
 /// highlight colour (selections, active buttons, switches) is the main colour; "Default" is
@@ -137,6 +137,11 @@ pub fn set_color_theme(id: &str) {
 /// stand out on the dark panels (as ChordPro Presenter's dark themes do).
 #[allow(non_snake_case)]
 pub fn ACCENT() -> Color32 {
+    crate::usertheme::color("accent", base_accent())
+}
+
+/// The colour theme's highlight colour, before a custom theme's (`accent` in a theme file).
+pub fn base_accent() -> Color32 {
     let c = rgb(ACCENT_RGB.load(std::sync::atomic::Ordering::Relaxed));
     if is_light() {
         return c;
@@ -151,11 +156,25 @@ pub fn ACCENT() -> Color32 {
 }
 #[allow(non_snake_case)]
 pub fn TEXT() -> Color32 {
-    pick(Color32::from_rgb(0xe8, 0xe8, 0xea), Color32::from_rgb(0x1d, 0x1d, 0x1f))
+    crate::usertheme::color("text", pick(Color32::from_rgb(0xe8, 0xe8, 0xea), Color32::from_rgb(0x1d, 0x1d, 0x1f)))
 }
 #[allow(non_snake_case)]
 pub fn TEXT_DIM() -> Color32 {
-    pick(Color32::from_rgb(0x9a, 0x9a, 0x9e), Color32::from_rgb(0x6e, 0x6e, 0x73))
+    crate::usertheme::color("text-dim", pick(Color32::from_rgb(0x9a, 0x9a, 0x9e), Color32::from_rgb(0x6e, 0x6e, 0x73)))
+}
+/// Toolbar and panel icons: the text colour unless a theme gives icons their own.
+#[allow(non_snake_case)]
+pub fn ICON() -> Color32 {
+    crate::usertheme::color("icon-color", TEXT())
+}
+/// The toolbar's buttons' captions: dimmed text unless a theme says otherwise.
+#[allow(non_snake_case)]
+pub fn TOOLBAR_LABEL() -> Color32 {
+    TEXT_DIM()
+}
+/// Whether toolbar buttons show captions (a theme's toolbar-labels: hide turns them off).
+pub fn toolbar_labels() -> bool {
+    crate::usertheme::word("toolbar-labels").as_deref() != Some("hide")
 }
 #[allow(non_snake_case)]
 pub fn HANDLE() -> Color32 {
@@ -163,7 +182,7 @@ pub fn HANDLE() -> Color32 {
 }
 #[allow(non_snake_case)]
 pub fn SEPARATOR() -> Color32 {
-    pick(Color32::from_rgb(0x3a, 0x3a, 0x3a), Color32::from_rgb(0xd4, 0xd4, 0xd4))
+    crate::usertheme::color("separator", pick(Color32::from_rgb(0x3a, 0x3a, 0x3a), Color32::from_rgb(0xd4, 0xd4, 0xd4)))
 }
 
 /// A grey of the dark design mapped for the current appearance: control fills and hovers
@@ -317,16 +336,16 @@ pub fn apply_appearance(ctx: &egui::Context, dark: bool) {
     v.extreme_bg_color = pick(Color32::from_rgb(0x1a, 0x1a, 0x1a), Color32::WHITE);
     v.faint_bg_color = pick(Color32::from_rgb(0x2c, 0x2c, 0x2e), Color32::from_rgb(0xee, 0xee, 0xee));
     v.selection.bg_fill = ACCENT();
-    v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
+    v.selection.stroke = Stroke::new(1.0, crate::usertheme::color("selection-text", Color32::WHITE));
     v.hyperlink_color = ACCENT();
     v.override_text_color = Some(TEXT());
-    let r = CornerRadius::same(6);
+    let r = CornerRadius::same(crate::usertheme::number("control-radius", 6.0).round() as u8);
     for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
         w.corner_radius = r;
     }
     v.widgets.inactive.weak_bg_fill = CONTROL_BG();
     v.widgets.inactive.bg_fill = CONTROL_BG();
-    v.widgets.hovered.weak_bg_fill = pick(Color32::from_rgb(0x48, 0x48, 0x4a), Color32::from_rgb(0xe4, 0xe4, 0xe6));
+    v.widgets.hovered.weak_bg_fill = crate::usertheme::color("control-hover-bg", pick(Color32::from_rgb(0x48, 0x48, 0x4a), Color32::from_rgb(0xe4, 0xe4, 0xe6)));
     v.widgets.hovered.bg_fill = v.widgets.hovered.weak_bg_fill;
     v.widgets.noninteractive.bg_fill = PANEL_BG();
     v.widgets.noninteractive.weak_bg_fill = PANEL_BG();
@@ -338,7 +357,10 @@ pub fn apply_appearance(ctx: &egui::Context, dark: bool) {
     }
     v.widgets.active.weak_bg_fill = ACCENT();
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, SEPARATOR());
-    v.window_corner_radius = CornerRadius::same(10);
+    v.window_corner_radius = CornerRadius::same(crate::usertheme::number("window-radius", 10.0).round() as u8);
+    if crate::usertheme::has("window-radius") {
+        v.menu_corner_radius = v.window_corner_radius;
+    }
     // every grey egui draws (window title bars, open menus, buttons, frames) in the theme's tint
     for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
         w.bg_fill = tint(w.bg_fill);
@@ -349,15 +371,24 @@ pub fn apply_appearance(ctx: &egui::Context, dark: bool) {
     v.extreme_bg_color = tint(v.extreme_bg_color);
     v.faint_bg_color = tint(v.faint_bg_color);
     v.code_bg_color = tint(v.code_bg_color);
+    // a custom theme's control outlines (colour, thickness)
+    if crate::usertheme::active() {
+        let bw = crate::usertheme::number("border-width", v.widgets.inactive.bg_stroke.width.max(if dark { 0.0 } else { 1.0 }));
+        let bc = crate::usertheme::color("control-border", v.widgets.inactive.bg_stroke.color);
+        for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.open] {
+            w.bg_stroke = Stroke::new(bw, bc);
+        }
+    }
     // the app's own light / dark choice, not the system's: where the system reports a theme
     // (Windows, macOS), egui would otherwise switch to its default style for that one, which
     // has none of these colours (labels and menus came out dim on Windows)
     ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
     ctx.set_visuals(v);
     ctx.all_styles_mut(|s| {
-        s.spacing.item_spacing = egui::vec2(8.0, 6.0);
-        s.spacing.button_padding = egui::vec2(10.0, 4.0);
-        s.spacing.interact_size.y = 24.0;
+        let d = crate::usertheme::density();
+        s.spacing.item_spacing = crate::usertheme::pair("item-spacing", egui::vec2(8.0, 6.0) * d);
+        s.spacing.button_padding = crate::usertheme::pair("button-padding", egui::vec2(10.0, 4.0) * d);
+        s.spacing.interact_size.y = crate::usertheme::number("control-height", 24.0 * d.sqrt());
         // no fade at scroll edges (Keynote has none, and it squared off the rounded window corners)
         s.spacing.scroll.fade.strength = 0.0;
         // sliders: blue track up to a round white knob (macOS)

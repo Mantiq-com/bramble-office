@@ -204,7 +204,7 @@ fn cell(ui: &mut egui::Ui, rect: Rect, icon_rect: Rect, salt: (&str, usize), ico
     let resp = ui.interact(rect, ui.scope_id().with(salt), sense);
     let hover = resp.hovered() && enabled;
     let bg = if on { theme::gray(0x5a) } else if hover { theme::gray(0x48) } else { Color32::TRANSPARENT };
-    let col = if enabled { theme::gray(0xee) } else { theme::gray(0x70) };
+    let col = if enabled { kn_ui::usertheme::color("icon-color", theme::gray(0xee)) } else { theme::gray(0x70) };
     if mode == 3 {
         if bg != Color32::TRANSPARENT {
             ui.painter().rect_filled(icon_rect.shrink(3.0), icon_rect.height() / 2.0, bg);
@@ -225,7 +225,7 @@ fn cell(ui: &mut egui::Ui, rect: Rect, icon_rect: Rect, salt: (&str, usize), ico
         if !crate::tbicons::draw(ui.painter(), ir, salt.0, col) {
             draw(ui.painter(), ir, icon, col);
         }
-        if mode == 1 {
+        if mode == 1 && kn_ui::theme::toolbar_labels() {
             centered(ui.painter(), pos2(rect.center().x, rect.max.y - 7.0), text, label_font(), if enabled { theme::TEXT_DIM() } else { theme::gray(0x70) });
         }
     }

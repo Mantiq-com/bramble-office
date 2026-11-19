@@ -233,6 +233,8 @@ impl App {
     pub fn with_ctx(ctx: &egui::Context, file: Option<PathBuf>) -> App {
         // Keydeck's look and settings (colour theme, appearance, glass)
         let look = crate::look::Look::load();
+        // (the custom theme this app used last, before the look is applied)
+        kn_ui::usertheme::startup("values");
         look.apply(ctx);
         // Ctrl+Plus / Minus zoom the sheet, not the whole interface (egui's own keyboard zoom off)
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -2157,6 +2159,10 @@ impl eframe::App for App {
         kn_ui::glass::native_blur(frame, kn_ui::glass::translucent_panes());
         let ctx = ui.ctx().clone();
         kn_ui::begin_frame(&ctx);
+        // (the custom theme's file edited: shown at once; its guide window)
+        if kn_ui::usertheme::tick(&ctx) {
+            self.look.apply(&ctx);
+        }
         kn_ui::scale::apply(&ctx, self.settings.ui_scale);
         kn_ui::form::set_pref(self.settings.ui_layout);
         self.sync.tick(&ctx);

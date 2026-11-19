@@ -277,6 +277,7 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
     }
     let mut open = true;
     let before = app.settings.clone();
+    let mut theme_changed = false;
     // (KN_SETTINGS_TAB=n, automated checks: the tab shown first)
     let first = std::env::var("KN_SETTINGS_TAB").ok().and_then(|t| t.parse().ok()).unwrap_or(0);
     let mut tab = ctx.data(|d| d.get_temp::<usize>(egui::Id::unique("settings-tab"))).unwrap_or(first);
@@ -357,6 +358,9 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
                     ui.label("Zoom:");
                     ui.checkbox(&mut s.fit_zoom, "Fit slide to window when opening");
                     ui.end_row();
+                    ui.label("Theme:");
+                    ui.vertical(|ui| theme_changed |= kn_ui::usertheme::settings_ui(ui, "keydeck"));
+                    ui.end_row();
                     ui.label("Scaling:");
                     kn_ui::scale::combo(ui, "ui-scale", &mut s.ui_scale);
                     ui.end_row();
@@ -427,6 +431,9 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
     });
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("settings-tab"), tab));
     app.show_settings = open;
+    if theme_changed && app.settings == before {
+        apply(ctx, &app.settings);
+    }
     if app.settings != before {
         app.settings.save();
         apply(ctx, &app.settings);

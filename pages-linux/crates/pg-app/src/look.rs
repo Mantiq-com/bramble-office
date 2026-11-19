@@ -96,12 +96,20 @@ impl Look {
 
 /// The title bar and toolbar's background.
 pub fn header_bg() -> egui::Color32 {
+    kn_ui::usertheme::color("toolbar-bg", header_bg_builtin())
+}
+
+fn header_bg_builtin() -> egui::Color32 {
     if kn_ui::theme::is_light() { kn_ui::theme::TOOLBAR_BG() } else { kn_ui::theme::tint(egui::Color32::from_gray(0x1e)) }
 }
 
 /// Behind the pages: a soft grey in both modes, light enough that the page reads as paper on a desk
 /// rather than a hole (`theme::gray` inverts values in light mode, so these are explicit).
 pub fn canvas_bg() -> egui::Color32 {
+    kn_ui::usertheme::color("canvas-bg", canvas_bg_builtin())
+}
+
+fn canvas_bg_builtin() -> egui::Color32 {
     if kn_ui::theme::is_light() { kn_ui::theme::tint(egui::Color32::from_gray(0xe9)) } else { kn_ui::theme::tint(egui::Color32::from_gray(0x2b)) }
 }
 
@@ -116,5 +124,9 @@ pub fn style_button_colors() -> (egui::Color32, egui::Color32) {
 
 /// A toolbar capsule's fill.
 pub fn capsule_fill() -> egui::Color32 {
+    kn_ui::usertheme::color("toolbar-button-bg", capsule_fill_builtin())
+}
+
+fn capsule_fill_builtin() -> egui::Color32 {
     if kn_ui::theme::is_light() { kn_ui::theme::tint(egui::Color32::from_gray(0xf4)) } else { kn_ui::theme::tint(egui::Color32::from_gray(0x3c)) }
 }

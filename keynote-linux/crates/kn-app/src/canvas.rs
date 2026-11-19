@@ -477,7 +477,7 @@ fn canvas_inner(app: &mut App, ui: &mut egui::Ui, scene: &SlideScene, view: &Vie
 
     // a soft shadow all round the slide, as Keynote's (a hard offset one read as a grey stroke
     // on the sides and bottom)
-    painter.add(egui::Shadow { offset: [0, 1], blur: 10, spread: 0, color: Color32::from_black_alpha(55) }.as_shape(view.rect, 0.0));
+    kn_ui::usertheme::page_edge(&painter, view.rect, egui::Shadow { offset: [0, 1], blur: 10, spread: 0, color: Color32::from_black_alpha(55) });
 
     let dragging_sel = matches!(app.canvas.drag, Some(Drag::Move { .. } | Drag::Resize { .. } | Drag::Rotate { .. } | Drag::Control { .. } | Drag::LineEnd { .. }));
     let editing_id = app.canvas.editing.as_ref().map(|e| e.id);

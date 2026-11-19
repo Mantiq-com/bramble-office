@@ -31,6 +31,7 @@ pub mod touch;
 pub mod update;
 pub mod welcome;
 pub mod typing;
+pub mod usertheme;
 pub mod winframe;
 
 /// First thing in every app's update, once per frame: tooltips off while using a finger; on

@@ -29,6 +29,20 @@ pub const RIM_BOOST: f32 = 1.6;
 pub fn shapes(ctx: &egui::Context, caps: &[Rect], dark: &dyn Fn(Rect) -> Vec<egui::Shape>) -> Vec<egui::Shape> {
     let light = theme::is_light();
     let px = 1.0 / ctx.pixels_per_point();
+    // a custom theme's toolbar buttons: its shape (pill, rounded, square), fill and outline
+    if custom() {
+        let fill = crate::usertheme::color("toolbar-button-bg", if light { theme::tint(Color32::from_gray(247)) } else { theme::gray(0x36) });
+        let line = crate::usertheme::color("toolbar-button-border", if light { theme::tint(Color32::from_gray(0xd2)) } else { Color32::from_white_alpha(34) });
+        let w = crate::usertheme::number("border-width", 1.0);
+        return caps
+            .iter()
+            .flat_map(|c| {
+                let c = snap_px(*c, px);
+                let r = crate::usertheme::button_radius(c.height());
+                [egui::Shape::rect_filled(c, r, fill), egui::Shape::rect_stroke(c, r, Stroke::new(w, line), egui::StrokeKind::Inside)]
+            })
+            .collect();
+    }
     if glass::enabled() {
         if !light {
             return caps.iter().flat_map(|c| glass::shapes(ctx, *c, c.height() / 2.0, true)).collect();
@@ -83,7 +97,17 @@ pub fn solo_rect(at: Pos2) -> Rect {
 /// pixel inside its rim.
 pub fn solo_highlight(painter: &egui::Painter, at: Pos2, fill: Color32) {
     let px = 1.0 / painter.ctx().pixels_per_point();
+    if custom() {
+        let r = solo_rect(at).shrink(px);
+        painter.rect_filled(r, crate::usertheme::button_radius(r.height()), fill);
+        return;
+    }
     painter.circle_filled(at, HEIGHT / 2.0 - px, fill);
+}
+
+/// Whether a custom theme restyles the toolbar's buttons (their shape, fill or outline).
+pub fn custom() -> bool {
+    crate::usertheme::active() && (crate::usertheme::word("button-shape").is_some_and(|w| w != "pill") || crate::usertheme::has("toolbar-button-bg") || crate::usertheme::has("toolbar-button-border"))
 }
 
 /// A capsule filled top to bottom with Apple's light fill shape, a touch greyer so it reads on

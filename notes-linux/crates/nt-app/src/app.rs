@@ -259,6 +259,10 @@ impl App {
         }
         {
             let _t = std::env::var_os("NT_PERF").is_some().then(|| crate::PhaseTimer::new("look+fonts"));
+            // (the custom theme this app used last, before the look is applied; not in snapshots)
+            if !snapping || std::env::var_os("NT_CONFIG").is_some() {
+                kn_ui::usertheme::startup("bramble-notes");
+            }
             look.apply(&cc.egui_ctx);
         }
         // a wheel notch goes as far as in GTK apps (Letters'), for egui's own scroll areas too
@@ -1892,6 +1896,10 @@ impl eframe::App for App {
         let _timer = crate::FrameTimer::start();
         self.frame += 1;
         let ctx = ui.ctx().clone();
+        // (the custom theme's file edited: shown at once; its guide window)
+        if kn_ui::usertheme::tick(&ctx) {
+            self.look.apply(&ctx);
+        }
         if let Some(opened) = self.loading.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.loading = None;
             let _t = std::env::var_os("NT_PERF").is_some().then(|| crate::PhaseTimer::new("library in"));

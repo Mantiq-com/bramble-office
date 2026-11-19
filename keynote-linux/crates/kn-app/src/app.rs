@@ -362,6 +362,8 @@ impl App {
                 _ => ViewMode::Navigator,
             };
         }
+        // (the custom theme this app used last, before the look is applied)
+        kn_ui::usertheme::startup("keydeck");
         crate::settings::apply(ctx, &app.settings);
         for f in files {
             app.open_path(f);
@@ -2177,6 +2179,10 @@ impl eframe::App for App {
         crate::glass::native_blur(_frame, crate::glass::translucent_panes());
         let ctx = ui.ctx().clone();
         kn_ui::begin_frame(&ctx);
+        // (the custom theme's file edited: shown at once; its guide window)
+        if kn_ui::usertheme::tick(&ctx) {
+            crate::settings::apply(&ctx, &self.settings);
+        }
         kn_ui::scale::apply(&ctx, self.settings.ui_scale);
         kn_ui::form::set_pref(self.settings.ui_layout);
         self.sync.tick(&ctx);

@@ -181,6 +181,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
     }
     let mut open = true;
     let (look0, s0) = (app.look.clone(), app.settings.clone());
+    let mut theme_changed = false;
     // (the Default Font field's list: the font menu's)
     let fonts = app.canvas.tiles.font_families();
     let key = egui::Id::unique("settings-tab");
@@ -244,6 +245,9 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
                             ui.selectable_value(&mut l.toolbar_background, b, name);
                         }
                     });
+                    ui.end_row();
+                    ui.label("Theme:");
+                    ui.vertical(|ui| theme_changed |= kn_ui::usertheme::settings_ui(ui, "letters"));
                     ui.end_row();
                     ui.label("Scaling:");
                     kn_ui::scale::combo(ui, "ui-scale", &mut s.ui_scale);
@@ -346,7 +350,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
     });
     ctx.data_mut(|d| d.insert_temp(key, tab));
     app.show_settings = open;
-    if app.look != look0 {
+    if app.look != look0 || theme_changed {
         app.look.apply(ctx);
         app.look.save();
     }

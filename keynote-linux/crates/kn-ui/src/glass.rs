@@ -233,6 +233,10 @@ pub fn set_toolbar_background(b: ToolbarBackground) {
 }
 
 pub fn toolbar_background() -> ToolbarBackground {
+    // (a custom theme's own toolbar colour: shown solid, not under the document's blur)
+    if crate::usertheme::has("toolbar-bg") {
+        return ToolbarBackground::Solid;
+    }
     match TOOLBAR_BG.load(std::sync::atomic::Ordering::Relaxed) {
         1 => ToolbarBackground::Tinted,
         2 => ToolbarBackground::Solid,

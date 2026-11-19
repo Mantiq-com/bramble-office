@@ -175,27 +175,47 @@ fn pick(light: u32, dark: u32) -> Color32 {
 
 /// The note list's and editor's background (white; Notes dark: #1e1e1e).
 pub fn content_bg() -> Color32 {
+    kn_ui::usertheme::color("canvas-bg", content_bg_builtin())
+}
+
+fn content_bg_builtin() -> Color32 {
     pick(0xffffff, 0x1e1e1e)
 }
 
 /// The sidebar's background (Notes 4.13: a floating, slightly translucent grey pane).
 pub fn sidebar_bg() -> Color32 {
+    kn_ui::usertheme::color("sidebar-bg", sidebar_bg_builtin())
+}
+
+fn sidebar_bg_builtin() -> Color32 {
     kn_ui::theme::tint(pick(0xededec, 0x2a2a2a))
 }
 
 /// The title bar row and the toolbar's band: Letters' header colour (the suite's), so the
 /// toolbar's capsules read as they do there.
 pub fn header_bg() -> Color32 {
+    kn_ui::usertheme::color("toolbar-bg", header_bg_builtin())
+}
+
+fn header_bg_builtin() -> Color32 {
     if kn_ui::theme::is_light() { kn_ui::theme::TOOLBAR_BG() } else { kn_ui::theme::tint(Color32::from_gray(0x1e)) }
 }
 
 /// Main text (#272727 measured; dark: #e6e6e6).
 pub fn text() -> Color32 {
+    kn_ui::usertheme::color("text", text_builtin())
+}
+
+fn text_builtin() -> Color32 {
     pick(0x272727, 0xe6e6e6)
 }
 
 /// Secondary text: snippets, counts (#808080; dark: #8c8c8c).
 pub fn text_dim() -> Color32 {
+    kn_ui::usertheme::color("text-dim", text_dim_builtin())
+}
+
+fn text_dim_builtin() -> Color32 {
     pick(0x808080, 0x8c8c8c)
 }
 
@@ -211,11 +231,19 @@ pub fn header_text() -> Color32 {
 
 /// Hairlines: between rows, between the list and the editor (#e6e6e6).
 pub fn line() -> Color32 {
+    kn_ui::usertheme::color("separator", line_builtin())
+}
+
+fn line_builtin() -> Color32 {
     pick(0xe6e6e6, 0x383838)
 }
 
 /// The accent: the colour theme's (Notes' yellow by default).
 pub fn accent() -> Color32 {
+    kn_ui::usertheme::color("accent", accent_builtin())
+}
+
+fn accent_builtin() -> Color32 {
     kn_ui::theme::ACCENT()
 }
 
@@ -234,6 +262,10 @@ pub fn selection(focused: bool) -> Color32 {
 
 /// The sidebar's folder icons (#F4B122) and chevrons: the theme's colour when one is picked.
 pub fn folder_icon() -> Color32 {
+    kn_ui::usertheme::color("icon-color", folder_icon_builtin())
+}
+
+fn folder_icon_builtin() -> Color32 {
     if kn_ui::theme::default_accent() == NOTES_YELLOW && kn_ui::theme::ACCENT() == kn_ui::theme::rgb(NOTES_YELLOW) { kn_ui::theme::rgb(0xf4b122) } else { accent() }
 }
 
@@ -253,10 +285,18 @@ pub fn sidebar_selection(focused: bool) -> Color32 {
 
 /// A toolbar capsule's fill (Letters' look::capsule_fill: the suite's).
 pub fn capsule_fill() -> Color32 {
+    kn_ui::usertheme::color("toolbar-button-bg", capsule_fill_builtin())
+}
+
+fn capsule_fill_builtin() -> Color32 {
     kn_ui::theme::tint(pick(0xf4f4f4, 0x3c3c3c))
 }
 
 pub fn capsule_rim() -> Color32 {
+    kn_ui::usertheme::color("toolbar-button-border", capsule_rim_builtin())
+}
+
+fn capsule_rim_builtin() -> Color32 {
     if kn_ui::theme::is_light() { Color32::from_black_alpha(30) } else { Color32::from_white_alpha(28) }
 }
 
@@ -277,6 +317,10 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 
 /// Text on an accent-coloured button (Notes' yellow takes black text).
 pub fn on_accent() -> Color32 {
+    kn_ui::usertheme::color("selection-text", on_accent_builtin())
+}
+
+fn on_accent_builtin() -> Color32 {
     let a = accent();
     let lum = 0.2126 * a.r() as f32 + 0.7152 * a.g() as f32 + 0.0722 * a.b() as f32;
     if lum > 150.0 { Color32::BLACK } else { Color32::WHITE }
