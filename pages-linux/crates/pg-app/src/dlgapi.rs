@@ -447,6 +447,7 @@ fn settings_state(app: &App) -> Value {
         "color_theme": l.color_theme,
         "liquid_glass": l.liquid_glass,
         "translucent_panes": l.translucent_panes,
+        "translucent_sidebar": l.translucent_sidebar,
         "classic_look": l.classic_look,
         "system_title_bar": l.system_title_bar,
         "toolbar_background": l.toolbar_background.key(),
@@ -491,6 +492,7 @@ fn set_setting(app: &mut App, ctx: &egui::Context, field: &str, v: &Value) {
         "color_theme" => l.color_theme = st,
         "liquid_glass" => l.liquid_glass = b,
         "translucent_panes" => l.translucent_panes = b,
+        "translucent_sidebar" => l.translucent_sidebar = b,
         "classic_look" => l.classic_look = b,
         "system_title_bar" => l.system_title_bar = b,
         "toolbar_background" => {

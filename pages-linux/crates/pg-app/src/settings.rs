@@ -164,8 +164,8 @@ impl Look {
     pub fn save(&self) {
         let Some(path) = crate::look::path() else { return };
         let text = format!(
-            "dark={}\ncolor_theme={}\nliquid_glass={}\ntranslucent_panes={}\nclassic_look={}\nsystem_title_bar={}\ntoolbar_background={}\n",
-            self.dark, self.color_theme, self.liquid_glass, self.translucent_panes, self.classic_look, self.system_title_bar, self.toolbar_background.key()
+            "dark={}\ncolor_theme={}\nliquid_glass={}\ntranslucent_panes={}\ntranslucent_sidebar={}\nclassic_look={}\nsystem_title_bar={}\ntoolbar_background={}\n",
+            self.dark, self.color_theme, self.liquid_glass, self.translucent_panes, self.translucent_sidebar, self.classic_look, self.system_title_bar, self.toolbar_background.key()
         );
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -236,6 +236,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
                     ui.vertical(|ui| {
                         theme::checkbox(ui, &mut l.liquid_glass, "Glass (toolbar and inspector tabs)");
                         theme::checkbox(ui, &mut l.translucent_panes, "Translucent inspector");
+                        theme::checkbox(ui, &mut l.translucent_sidebar, "Translucent page thumbnails");
                         theme::checkbox(ui, &mut l.classic_look, "Classic look (toolbar strip)");
                     });
                     ui.end_row();

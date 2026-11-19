@@ -1896,6 +1896,8 @@ impl eframe::App for App {
         let _timer = crate::FrameTimer::start();
         self.frame += 1;
         let ctx = ui.ctx().clone();
+        // (Settings > Translucent panes: the system's blur behind the window on macOS / Windows)
+        kn_ui::glass::native_blur(_frame, kn_ui::glass::translucent_panes());
         // (the custom theme's file edited: shown at once; its guide window)
         if kn_ui::usertheme::tick(&ctx) {
             self.look.apply(&ctx);

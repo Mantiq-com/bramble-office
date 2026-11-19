@@ -14,6 +14,8 @@ pub struct Look {
     pub color_theme: String,
     pub liquid_glass: bool,
     pub translucent_panes: bool,
+    /// The page thumbnails / table of contents pane translucent too (Settings).
+    pub translucent_sidebar: bool,
     pub classic_look: bool,
     pub system_title_bar: bool,
     /// What shows under the floating toolbar (Pages: the document blurred under a tint).
@@ -23,8 +25,20 @@ pub struct Look {
 // (on macOS the system's own title bar by default, as Keydeck)
 impl Default for Look {
     fn default() -> Self {
-        Look { dark: true, color_theme: "default".into(), liquid_glass: false, translucent_panes: false, classic_look: false, system_title_bar: cfg!(target_os = "macos"), toolbar_background: kn_ui::glass::ToolbarBackground::Tinted }
+        Look { dark: true, color_theme: "default".into(), liquid_glass: false, translucent_panes: false, translucent_sidebar: false, classic_look: false, system_title_bar: cfg!(target_os = "macos"), toolbar_background: kn_ui::glass::ToolbarBackground::Tinted }
     }
+}
+
+static SIDEBAR_TRANSLUCENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Settings > Translucent page thumbnails: the left pane shows the frosted backdrop.
+pub fn translucent_sidebar() -> bool {
+    SIDEBAR_TRANSLUCENT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Either pane translucent: the system's blur behind the window is wanted (Mica, vibrancy).
+pub fn any_translucent() -> bool {
+    kn_ui::glass::translucent_panes() || translucent_sidebar()
 }
 
 fn config(app: &str, file: &str) -> Option<PathBuf> {
@@ -54,6 +68,7 @@ impl Look {
                 "color_theme" => l.color_theme = v.to_string(),
                 "liquid_glass" => l.liquid_glass = on,
                 "translucent_panes" => l.translucent_panes = on,
+                "translucent_sidebar" => l.translucent_sidebar = on,
                 "classic_look" => l.classic_look = on,
                 "system_title_bar" => l.system_title_bar = on,
                 "toolbar_background" if !seeded => {
@@ -85,6 +100,7 @@ impl Look {
         });
         kn_ui::glass::set_enabled(self.liquid_glass);
         kn_ui::glass::set_translucent_panes(self.translucent_panes);
+        SIDEBAR_TRANSLUCENT.store(self.translucent_sidebar, std::sync::atomic::Ordering::Relaxed);
         kn_ui::glass::set_classic(self.classic_look);
         kn_ui::glass::set_toolbar_background(self.toolbar_background);
     }

@@ -79,7 +79,16 @@ fn lines(app: &App) -> Vec<Line> {
 
 pub fn show(app: &mut App, ui: &mut egui::Ui, top_pad: f32) {
     let full = ui.max_rect();
-    ui.painter().rect_filled(full, egui::CornerRadius { sw: app.corner.round() as u8, ..Default::default() }, look::sidebar_bg());
+    let corner = egui::CornerRadius { sw: app.corner.round() as u8, ..Default::default() };
+    if kn_ui::glass::translucent_panes() {
+        // (Settings > Translucent panes: the frosted backdrop, the system's blur on Windows /
+        // macOS, the blurred wallpaper elsewhere, under the sidebar's grey at part strength)
+        let mut pane = ui.new_child(egui::UiBuilder::new().max_rect(full).id_salt("sidebar-frost"));
+        pane.set_clip_rect(full.intersect(ui.clip_rect()));
+        kn_ui::glass::pane_background_rounded(&pane, look::sidebar_bg(), corner);
+    } else {
+        ui.painter().rect_filled(full, corner, look::sidebar_bg());
+    }
     // (the rows' view runs up behind the toolbar's strip, their content starting below it: they
     // scroll on under the strip, where its feathered blur thins to them)
     let area = full;
@@ -439,7 +448,8 @@ fn strip_material(ui: &egui::Ui, strip: Rect, drawn: &[(Rect, bool)], scrolled: 
         1.0 - t * t * (3.0 - 2.0 * t)
     };
     // (at rest nothing is under it: just the sidebar's grey, which is what's there anyway)
-    let bg = look::sidebar_bg();
+    // (translucent: the frost's strength, so the strip doesn't lay solid grey over the backdrop)
+    let bg = if kn_ui::glass::translucent_panes() { look::sidebar_bg().gamma_multiply(if kn_ui::theme::is_light() { 0.86 } else { 0.64 }) } else { look::sidebar_bg() };
     let mut fill = egui::Mesh::default();
     let rows = 24;
     for k in 0..=rows {

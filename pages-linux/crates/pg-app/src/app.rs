@@ -1041,7 +1041,7 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let t0 = std::time::Instant::now();
-        kn_ui::glass::native_blur(frame, kn_ui::glass::translucent_panes());
+        kn_ui::glass::native_blur(frame, crate::look::any_translucent());
         let ctx = ui.ctx().clone();
         kn_ui::begin_frame(&ctx);
         // (the custom theme's file edited: shown at once; its guide window)
@@ -1288,8 +1288,14 @@ impl App {
                 .exact_size(180.0 * st)
                 .resizable(false)
                 .show_separator_line(false)
-                .frame(egui::Frame::new().fill(theme::SIDEBAR_BG()).corner_radius(corners([false, false, true, false])))
-                .show(ui, |ui| crate::sidebar::sidebar(self, ui))
+                .frame(egui::Frame::new().fill(if crate::look::translucent_sidebar() { Color32::TRANSPARENT } else { theme::SIDEBAR_BG() }).corner_radius(corners([false, false, true, false])))
+                .show(ui, |ui| {
+                    // (Settings > Translucent page thumbnails: the frosted backdrop, as the inspector's)
+                    if crate::look::translucent_sidebar() {
+                        kn_ui::glass::pane_background_rounded(ui, theme::SIDEBAR_BG(), corners([false, false, true, false]));
+                    }
+                    crate::sidebar::sidebar(self, ui)
+                })
                 .response
                 .rect;
             left_w = r.width();
