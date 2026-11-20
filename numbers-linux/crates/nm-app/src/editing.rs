@@ -25,7 +25,7 @@ pub fn apply(app: &mut App, label: &str, mut f: impl FnMut(&mut Document, &mut H
 pub fn set_text(app: &mut App, label: &str, prop: TextProp) {
     if let Some(sel) = app.sel {
         let t = sel.table;
-        let blocks = app.model_blocks(t, sel.block());
+        let blocks = app.sel_blocks(sel);
         crate::canvas::commit(app);
         if let Some(Err(e)) = app.edit(label, |d, h| blocks.iter().try_for_each(|b| d.set_cells_text_prop(h, t, *b, &prop).map(|_| ()))) {
             app.notify(format!("{label}: {e}"));

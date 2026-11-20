@@ -197,7 +197,7 @@ fn organize(app: &mut App, ui: &mut egui::Ui, t: nm_core::kn_format::ObjId) {
 fn cond_highlight(app: &mut App, ui: &mut egui::Ui) {
     let Some(sel) = app.sel else { return };
     let t = sel.table;
-    let blocks = app.model_blocks(t, sel.block());
+    let blocks = app.sel_blocks(sel);
     heading(ui, "Conditional Highlighting");
     let cmps = [(Cmp::Equal, "is equal to"), (Cmp::NotEqual, "is not equal to"), (Cmp::Greater, "is greater than"), (Cmp::GreaterOrEqual, "is greater than or equal to"), (Cmp::Less, "is less than"), (Cmp::LessOrEqual, "is less than or equal to")];
     let cmp_name = |c: Option<Cmp>| c.and_then(|c| cmps.iter().find(|x| x.0 == c)).map(|x| x.1).unwrap_or("a rule");
@@ -292,9 +292,8 @@ fn cell_text(app: &mut App, ui: &mut egui::Ui, sel: crate::app::Sel) {
     let t = sel.table;
     let Some(st) = app.table(t).and_then(|(_, td)| td.cell_styles.get((sel.cursor.0 * td.cols + sel.cursor.1) as usize).cloned()) else { return };
     let run = st.text.clone();
-    let b = sel.block();
-    // rows go by the model's rows (categories show them in another order)
-    let block = (app.mrow(t, b.0).unwrap_or(b.0), b.1, app.mrow(t, b.2).unwrap_or(b.2), b.3);
+    // every selected range, rows by the model's rows (categories show them in another order)
+    let blocks = app.sel_blocks(sel);
     let mut props: Vec<(&str, TextProp)> = Vec::new();
     let mut align: Option<CellAlign> = None;
     let mut valign: Option<VAlign> = None;
@@ -475,29 +474,29 @@ fn cell_text(app: &mut App, ui: &mut egui::Ui, sel: crate::app::Sel) {
         return;
     }
     if let Some(p) = pad {
-        if let Some(Err(e)) = app.edit("Text Inset", |d, h| d.set_cells_padding(h, t, block, p).map(|_| ())) {
+        if let Some(Err(e)) = app.edit("Text Inset", |d, h| blocks.iter().try_for_each(|&block| d.set_cells_padding(h, t, block, p).map(|_| ()))) {
             app.notify(format!("{e}"));
         }
     }
     commit(app);
     let mut err = None;
     for (label, p) in props {
-        if let Some(Err(e)) = app.edit(label, |d, h| d.set_cells_text_prop(h, t, block, &p)) {
+        if let Some(Err(e)) = app.edit(label, |d, h| blocks.iter().try_for_each(|&block| d.set_cells_text_prop(h, t, block, &p).map(|_| ()))) {
             err = Some(e);
         }
     }
     if let Some(a) = align {
-        if let Some(Err(e)) = app.edit("Alignment", |d, h| d.set_cells_alignment(h, t, block, a)) {
+        if let Some(Err(e)) = app.edit("Alignment", |d, h| blocks.iter().try_for_each(|&block| d.set_cells_alignment(h, t, block, a).map(|_| ()))) {
             err = Some(e);
         }
     }
     if let Some(v) = valign {
-        if let Some(Err(e)) = app.edit("Alignment", |d, h| d.set_cells_valign(h, t, block, v).map(|_| ())) {
+        if let Some(Err(e)) = app.edit("Alignment", |d, h| blocks.iter().try_for_each(|&block| d.set_cells_valign(h, t, block, v).map(|_| ()))) {
             err = Some(e);
         }
     }
     if let Some(w) = wrap {
-        if let Some(Err(e)) = app.edit("Wrap Text", |d, h| d.set_cells_wrap(h, t, block, w).map(|_| ())) {
+        if let Some(Err(e)) = app.edit("Wrap Text", |d, h| blocks.iter().try_for_each(|&block| d.set_cells_wrap(h, t, block, w).map(|_| ()))) {
             err = Some(e);
         }
     }

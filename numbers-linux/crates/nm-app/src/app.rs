@@ -67,6 +67,10 @@ pub struct App {
     drawables_for: (u64, usize),
     pub canvas: Canvas,
     pub sel: Option<Sel>,
+    /// Cmd / Ctrl-click: the selection's other ranges in `sel`'s table (shown rows, inclusive),
+    /// kept only while `sel` is still what `sel_more_for` says (any other change of `sel` drops them).
+    pub sel_more: Vec<crate::multisel::Block>,
+    pub sel_more_for: Option<Sel>,
     pub inspector: bool,
     pub insp_tab: InspTab,
     pub message: Option<(String, f64)>,
@@ -249,6 +253,8 @@ impl App {
             drawables_for: (0, usize::MAX),
             canvas: Canvas::default(),
             sel: None,
+            sel_more: Vec::new(),
+            sel_more_for: None,
             inspector: true,
             insp_tab: InspTab::Table,
             message: None,
@@ -796,6 +802,41 @@ impl App {
     /// The merge's top-left cell for a cell inside a merge (where its content lives).
     pub fn merge_origin(&self, t: ObjId, r: u32, c: u32) -> (u32, u32) {
         self.table(t).and_then(|(_, td)| td.merge_at(r, c)).map(|m| (m.row, m.col)).unwrap_or((r, c))
+    }
+
+    /// The selected ranges of `sel` (shown rows, merges not widened): the other ranges of a
+    /// Cmd / Ctrl-click selection, then `sel`'s own block.
+    pub fn sel_ranges(&self, sel: Sel) -> Vec<crate::multisel::Block> {
+        let mut v = if self.sel_more_for == Some(sel) && self.sel == Some(sel) { self.sel_more.clone() } else { Vec::new() };
+        v.push(sel.block());
+        v
+    }
+
+    /// Every selected range of `sel` in the table's own rows (see `model_blocks`).
+    pub fn sel_blocks(&self, sel: Sel) -> Vec<(u32, u32, u32, u32)> {
+        self.sel_ranges(sel).into_iter().flat_map(|b| self.model_blocks(sel.table, b)).collect()
+    }
+
+    /// More than one range is selected.
+    pub fn multi_sel(&self) -> bool {
+        self.sel.is_some_and(|s| self.sel_ranges(s).len() > 1)
+    }
+
+    /// Set the active range, keeping the other ranges (a Cmd / Ctrl-drag growing its range).
+    pub fn set_sel_keep_more(&mut self, s: Sel) {
+        let keep = self.sel.is_some() && self.sel_more_for == self.sel && self.sel.is_some_and(|o| o.table == s.table);
+        self.sel = Some(s);
+        if keep {
+            self.sel_more_for = Some(s);
+        }
+    }
+
+    /// Set the selection to `more` plus the active range `active` in table `t`.
+    pub fn set_multi_sel(&mut self, t: ObjId, more: Vec<crate::multisel::Block>, active: crate::multisel::Block) {
+        let s = Sel { table: t, anchor: (active.0, active.1), cursor: (active.2, active.3) };
+        self.sel = Some(s);
+        self.sel_more = more;
+        self.sel_more_for = Some(s);
     }
 
     pub fn model_blocks(&self, t: ObjId, b: (u32, u32, u32, u32)) -> Vec<(u32, u32, u32, u32)> {
@@ -1487,7 +1528,7 @@ impl App {
         if let Some(sel) = self.sel {
             crate::canvas::commit(self);
             let t = sel.table;
-            let blocks = self.model_blocks(t, sel.block());
+            let blocks = self.sel_blocks(sel);
             self.edit("Fill", |d, h| blocks.iter().try_for_each(|b| d.set_cells_fill(h, t, *b, Some(&spec)).map(|_| ())));
         } else {
             let ids = self.selected_objs();
@@ -1898,13 +1939,14 @@ impl App {
             }
             let Some(sel) = self.sel else { return };
             // several cells: Numbers' quick calculations of the numbers among them
-            let (r0, c0, r1, c1) = sel.block();
-            if (r0, c0) != (r1, c1) {
+            // (every range of a Cmd / Ctrl-click selection)
+            let all = crate::multisel::cells(&self.sel_ranges(sel));
+            if all.len() > 1 {
                 let nums: Vec<f64> = self
                     .table(sel.table)
                     .map(|(_, t)| {
-                        (r0..=r1)
-                            .flat_map(|r| (c0..=c1).map(move |c| (r, c)))
+                        all.iter()
+                            .copied()
                             .filter(|(r, _)| t.row_heights.get(*r as usize).is_none_or(|h| *h > 0.0))
                             .filter_map(|(r, c)| {
                                 let s = t.cells.get((r * t.cols + c) as usize)?;
@@ -1914,7 +1956,7 @@ impl App {
                             .collect()
                     })
                     .unwrap_or_default();
-                let cells = (r1 - r0 + 1) * (c1 - c0 + 1);
+                let cells = all.len();
                 if nums.is_empty() {
                     ui.label(RichText::new(format!("{cells} cells")).color(theme::TEXT_DIM()));
                     return;
@@ -2611,6 +2653,29 @@ fn parse_script(s: &str) -> std::collections::VecDeque<Vec<egui::Event>> {
                 out.push_back(vec![Event::PointerMoved(p), Event::ModifiersChanged(Modifiers::SHIFT)]);
                 out.push_back(vec![ev(true)]);
                 out.push_back(vec![ev(false)]);
+                out.push_back(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+                out.push_back(vec![]);
+            }
+            // a Cmd-click (Ctrl-click off the Mac)
+            ("cclick", [x, y]) => {
+                let p = Pos2::new(*x, *y);
+                let ev = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::COMMAND };
+                out.push_back(vec![Event::PointerMoved(p), Event::ModifiersChanged(Modifiers::COMMAND)]);
+                out.push_back(vec![ev(true)]);
+                out.push_back(vec![ev(false)]);
+                out.push_back(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+                out.push_back(vec![]);
+            }
+            // a Cmd-drag (Ctrl-drag off the Mac)
+            ("cdrag", [x1, y1, x2, y2]) => {
+                let (a, b) = (Pos2::new(*x1, *y1), Pos2::new(*x2, *y2));
+                let ev = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::COMMAND };
+                out.push_back(vec![Event::PointerMoved(a), Event::ModifiersChanged(Modifiers::COMMAND)]);
+                out.push_back(vec![ev(a, true)]);
+                for i in 1..=8 {
+                    out.push_back(vec![Event::PointerMoved(a + (b - a) * (i as f32 / 8.0))]);
+                }
+                out.push_back(vec![ev(b, false)]);
                 out.push_back(vec![Event::ModifiersChanged(Modifiers::NONE)]);
                 out.push_back(vec![]);
             }

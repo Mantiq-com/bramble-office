@@ -11,6 +11,7 @@ mod chartedit;
 mod chrome;
 mod clip;
 mod menus;
+mod multisel;
 mod editing;
 mod equation;
 mod fileops;

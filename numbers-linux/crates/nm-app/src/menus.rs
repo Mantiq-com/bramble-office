@@ -382,7 +382,7 @@ fn transform_text(app: &mut App, name: &str) {
     let Some(sel) = app.sel else { return };
     commit(app);
     let t = sel.table;
-    let blocks = app.model_blocks(t, sel.block());
+    let blocks = app.sel_blocks(sel);
     let change = |s: &str| -> String {
         match name {
             "Transformations > Make Upper Case" => s.to_uppercase(),
@@ -1363,7 +1363,7 @@ pub fn shortcuts_window(app: &mut App, ctx: &egui::Context) {
 
 fn cell_blocks(app: &App) -> Option<(nm_core::kn_format::ObjId, Vec<(u32, u32, u32, u32)>)> {
     let sel = app.sel?;
-    Some((sel.table, app.model_blocks(sel.table, sel.block())))
+    Some((sel.table, app.sel_blocks(sel)))
 }
 
 /// Character / paragraph formatting of the selected cells or text object.
@@ -1893,7 +1893,7 @@ pub fn run(app: &mut App, ctx: &egui::Context, name: &str) {
             commit(app);
             let on = !cursor_wraps(app);
             let t = sel.table;
-            let blocks = app.model_blocks(t, sel.block());
+            let blocks = app.sel_blocks(sel);
             if let Some(Err(e)) = app.edit("Wrap Text", |d, h| blocks.iter().try_for_each(|b| d.set_cells_wrap(h, t, *b, on).map(|_| ()))) {
                 app.notify(format!("Wrap Text: {e}"));
             }
@@ -2001,7 +2001,7 @@ pub fn run(app: &mut App, ctx: &egui::Context, name: &str) {
             match app.sel {
                 Some(sel) => {
                     let t = sel.table;
-                    for (r0, c0, r1, c1) in app.model_blocks(t, sel.block()) {
+                    for (r0, c0, r1, c1) in app.sel_blocks(sel) {
                         for r in r0..=r1 {
                             for c in c0..=c1 {
                                 cells.push((t, r, c));

@@ -256,6 +256,11 @@ pub fn canvas(app: &mut App, ui: &mut egui::Ui) -> bool {
     // panels drawn before the canvas (inspector, menus, toolbar) may have edited the document
     // this frame: the drawables must match the version the tiles are stamped with
     app.refresh();
+    // the other ranges of a Cmd / Ctrl-click selection go once the selection changed some other way
+    if app.sel_more_for.is_some() && app.sel_more_for != app.sel {
+        app.sel_more.clear();
+        app.sel_more_for = None;
+    }
     if let Some(id) = app.sheets().get(app.sheet).map(|s| s.id) {
         app.canvas.tiles.show_sheet(id);
     }
@@ -541,6 +546,11 @@ pub fn canvas(app: &mut App, ui: &mut egui::Ui) -> bool {
     if let Some(sel) = app.sel {
         if let Some((_, grid, shown, _)) = grids.iter().find(|g| g.0 == sel.table) {
             let (r0, c0, r1, c1) = app.with_merges(sel.table, sel.block());
+            // a Cmd / Ctrl-click selection's other ranges
+            let mut extra: Vec<(u32, u32, u32, u32)> = app.sel_ranges(sel).into_iter().map(|b| app.with_merges(sel.table, b)).collect();
+            extra.pop();
+            let in_extra_col = |c: u32| extra.iter().any(|b| c >= b.1 && c <= b.3);
+            let in_extra_row = |r: u32| extra.iter().any(|b| r >= b.0 && r <= b.2);
             let t = app.table(sel.table).map(|(_, t)| t);
             let rows = t.map(|t| t.rows).unwrap_or(0);
             let cols = t.map(|t| t.cols).unwrap_or(0);
@@ -564,8 +574,8 @@ pub fn canvas(app: &mut App, ui: &mut egui::Ui) -> bool {
                     continue;
                 }
                 let r = Rect::from_min_max(Pos2::new(x0, colbar.min.y), Pos2::new(x1, colbar.max.y));
-                if c >= c0 && c <= c1 {
-                    painter.rect_filled(r.shrink(1.0), 0.0, if whole_cols { accent() } else { accent_light() });
+                if c >= c0 && c <= c1 || in_extra_col(c) {
+                    painter.rect_filled(r.shrink(1.0), 0.0, if whole_cols && c >= c0 && c <= c1 { accent() } else { accent_light() });
                 }
                 if c > 0 {
                     painter.line_segment([Pos2::new(x0, colbar.min.y), Pos2::new(x0, colbar.max.y)], line);
@@ -583,8 +593,8 @@ pub fn canvas(app: &mut App, ui: &mut egui::Ui) -> bool {
                     continue;
                 }
                 let rr = Rect::from_min_max(Pos2::new(rowbar.min.x, y0), Pos2::new(rowbar.max.x, y1));
-                if r >= r0 && r <= r1 {
-                    painter.rect_filled(rr.shrink(1.0), 0.0, if whole_rows { accent() } else { accent_light() });
+                if r >= r0 && r <= r1 || in_extra_row(r) {
+                    painter.rect_filled(rr.shrink(1.0), 0.0, if whole_rows && r >= r0 && r <= r1 { accent() } else { accent_light() });
                 }
                 if r > 0 {
                     painter.line_segment([Pos2::new(rowbar.min.x, y0), Pos2::new(rowbar.max.x, y0)], line);
@@ -642,7 +652,16 @@ pub fn canvas(app: &mut App, ui: &mut egui::Ui) -> bool {
                 // selected looks like any one cell
                 let (cr, cc) = sel.cursor;
                 let cur = app.with_merges(sel.table, (cr, cc, cr, cc));
-                let single = cur == (r0, c0, r1, c1);
+                let single = cur == (r0, c0, r1, c1) && extra.is_empty();
+                // the other ranges: tinted and ringed like the active one
+                for &(e0, f0, e1, f1) in &extra {
+                    if e1 < rows && f1 < cols {
+                        let er = view.rect(grid.block(e0, f0, e1, f1));
+                        let a = accent();
+                        painter.rect_filled(er, 0.0, Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), 28));
+                        painter.rect_stroke(er.expand(1.0), 0.0, Stroke::new(1.5, accent()), egui::StrokeKind::Middle);
+                    }
+                }
                 if !single {
                     let a = accent();
                     painter.rect_filled(br, 0.0, Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), 28));
@@ -653,7 +672,7 @@ pub fn canvas(app: &mut App, ui: &mut egui::Ui) -> bool {
                     painter.rect_stroke(view.rect(grid.block(cur.0, cur.1, cur.2, cur.3)), 0.0, Stroke::new(1.0, accent()), egui::StrokeKind::Inside);
                 }
                 // autofill handle (not while categories rearrange the rows)
-                if !app.categorized(sel.table) {
+                if !app.categorized(sel.table) && extra.is_empty() {
                     painter.circle(br.right_bottom(), 4.0, Color32::WHITE, Stroke::new(1.5, accent()));
                     fill_handle = Some((sel.table, br.right_bottom(), (r0, c0, r1, c1)));
                     if app.canvas.edit.is_none() {
@@ -741,6 +760,8 @@ pub fn canvas(app: &mut App, ui: &mut egui::Ui) -> bool {
         grids.iter().rev().find_map(|(id, g, _, _)| Some((*id, g.row_at(s.y)?, g.col_at(s.x)?)))
     };
     let shift = ui.input(|i| i.modifiers.shift);
+    // Cmd on the Mac, Ctrl elsewhere
+    let cmd = ui.input(|i| i.modifiers.command);
     // a column / row edge in a reference bar under the pointer: (table, rows?, index, size, pointer coordinate)
     let edge_at = |p: Pos2| -> Option<(ObjId, bool, u32, f32, f32)> {
         let (id, cb, rb) = bar_hits?;
@@ -1009,9 +1030,9 @@ pub fn canvas(app: &mut App, ui: &mut egui::Ui) -> bool {
                 if resp.drag_started() {
                     app.canvas.drag = Some(Drag::Move { id, from: p });
                 }
-            } else if let Some((id, r, c, src)) = hit_cell(p).filter(|_| resp.drag_started() && !shift && app.canvas.edit.is_none()).and_then(|(id, r, c)| {
-                // a drag from inside the selection moves the selected cells
-                let sel = app.sel.filter(|s| s.table == id)?;
+            } else if let Some((id, r, c, src)) = hit_cell(p).filter(|_| resp.drag_started() && !shift && !cmd && app.canvas.edit.is_none()).and_then(|(id, r, c)| {
+                // a drag from inside the selection moves the selected cells (one range only)
+                let sel = app.sel.filter(|s| s.table == id && !app.multi_sel())?;
                 let b = app.with_merges(id, sel.block());
                 (r >= b.0 && r <= b.2 && c >= b.1 && c <= b.3).then_some((id, r, c, b))
             }) {
@@ -1025,9 +1046,17 @@ pub fn canvas(app: &mut App, ui: &mut egui::Ui) -> bool {
                     commit(app);
                     app.canvas.return_col = None;
                     // a click on the cell that is already the selection starts editing it (Numbers)
-                    let again = resp.clicked() && !shift && app.sel == Some(Sel::cell(id, r, c));
+                    let again = resp.clicked() && !shift && !cmd && app.sel == Some(Sel::cell(id, r, c)) && !app.multi_sel();
                     match app.sel {
-                        Some(s) if shift && s.table == id => app.sel = Some(Sel { cursor: (r, c), ..s }),
+                        // Cmd-click (Ctrl-click off the Mac) adds the cell to the selection or
+                        // takes it out; Cmd-drag adds a range (Numbers)
+                        Some(s) if cmd && !shift && s.table == id => {
+                            let mut more = app.sel_ranges(s);
+                            let active = more.pop().unwrap_or(s.block());
+                            let (more, active) = if resp.drag_started() { crate::multisel::add_range(&more, active, r, c) } else { crate::multisel::toggle(&more, active, r, c) };
+                            app.set_multi_sel(id, more, active);
+                        }
+                        Some(s) if shift && s.table == id => app.set_sel_keep_more(Sel { cursor: (r, c), ..s }),
                         _ => app.sel = Some(Sel::cell(id, r, c)),
                     }
                     if app.insp_tab == InspTab::Arrange {
@@ -1043,7 +1072,7 @@ pub fn canvas(app: &mut App, ui: &mut egui::Ui) -> bool {
                                 e.click = Some(p);
                             }
                         }
-                    } else if resp.clicked() && !shift {
+                    } else if resp.clicked() && !shift && !cmd {
                         click_control(app, id, r, c, view.to_sheet(p).x - grids.iter().find(|g| g.0 == id).map(|g| g.1.g.x + g.1.xs[c as usize]).unwrap_or(0.0));
                     }
                 }
@@ -1328,7 +1357,7 @@ pub fn canvas(app: &mut App, ui: &mut egui::Ui) -> bool {
                     Drag::Rows(_) => (clamp_r(s.y), sel.cursor.1),
                     Drag::Resize { .. } | Drag::Move { .. } | Drag::Fill { .. } | Drag::AutoFill { .. } | Drag::ObjSize { .. } | Drag::Grow { .. } | Drag::MoveCells { .. } | Drag::Rotate { .. } | Drag::Guide { .. } => sel.cursor,
                 };
-                app.sel = Some(Sel { cursor, ..sel });
+                app.set_sel_keep_more(Sel { cursor, ..sel });
             }
         }
     }
@@ -1967,9 +1996,11 @@ pub fn select_all(app: &mut App) {
 /// Delete: empty every cell of the selection.
 pub fn clear_cells(app: &mut App) {
     let Some(sel) = app.sel else { return };
-    let (r0, c0, r1, c1) = app.with_merges(sel.table, sel.block());
+    // (every range of a Cmd / Ctrl-click selection)
+    let ranges: Vec<(u32, u32, u32, u32)> = app.sel_ranges(sel).into_iter().map(|b| app.with_merges(sel.table, b)).collect();
+    let all = crate::multisel::cells(&ranges);
     let nonempty: Vec<(u32, u32)> = match app.table(sel.table) {
-        Some((_, t)) => (r0..=r1).flat_map(|r| (c0..=c1).map(move |c| (r, c))).filter(|&(r, c)| !t.cells[(r * t.cols + c) as usize].is_empty()).collect(),
+        Some((_, t)) => all.into_iter().filter(|&(r, c)| t.cells.get((r * t.cols + c) as usize).is_some_and(|x| !x.is_empty())).collect(),
         None => return,
     };
     if nonempty.is_empty() {
