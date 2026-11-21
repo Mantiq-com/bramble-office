@@ -751,6 +751,7 @@ pub fn guide(ctx: &egui::Context) {
                         let _ = std::fs::write(f, sample());
                     }
                 }
+                #[cfg(not(target_arch = "wasm32"))]
                 if ui.button("Open themes folder").clicked() {
                     let d = themes_dir();
                     let _ = std::fs::create_dir_all(&d);
