@@ -142,7 +142,11 @@ pub fn fit_from_key(k: &str) -> Option<crate::canvas::Fit> {
 
 impl Settings {
     pub fn load() -> Settings {
-        match config_dir("letters").and_then(|d| std::fs::read_to_string(d.join("settings.txt")).ok()) {
+        #[cfg(target_arch = "wasm32")]
+        let text = kn_ui::web::storage::get("bramble.letters.settings");
+        #[cfg(not(target_arch = "wasm32"))]
+        let text = config_dir("letters").and_then(|d| std::fs::read_to_string(d.join("settings.txt")).ok());
+        match text {
             Some(text) => Settings::parse(&text),
             None => Settings::default(),
         }
@@ -194,9 +198,20 @@ impl Settings {
     }
 
     pub fn save(&self) {
-        let Some(dir) = config_dir("letters") else { return };
-        let _ = std::fs::create_dir_all(&dir);
-        let _ = std::fs::write(dir.join("settings.txt"), self.to_text());
+        #[cfg(target_arch = "wasm32")]
+        {
+            let mut settings = self.clone();
+            if kn_ui::web::host_author().as_ref() == Some(&self.author) {
+                settings.author = Self::load().author;
+            }
+            kn_ui::web::storage::set("bramble.letters.settings", &settings.to_text());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(dir) = config_dir("letters") else { return };
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(dir.join("settings.txt"), self.to_text());
+        }
     }
 
     /// The settings file's text.
@@ -239,15 +254,23 @@ mod tests {
 impl Look {
     /// Write the look to Letters' own file (Keydeck and the other apps keep theirs).
     pub fn save(&self) {
-        let Some(path) = crate::look::path() else { return };
         let text = format!(
             "dark={}\ncolor_theme={}\nliquid_glass={}\ntranslucent_panes={}\ntranslucent_sidebar={}\nclassic_look={}\nsystem_title_bar={}\ntoolbar_background={}\n",
             self.dark, self.color_theme, self.liquid_glass, self.translucent_panes, self.translucent_sidebar, self.classic_look, self.system_title_bar, self.toolbar_background.key()
         );
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
+        #[cfg(target_arch = "wasm32")]
+        {
+            kn_ui::web::storage::set("bramble.letters.look", &text);
+            return;
         }
-        let _ = std::fs::write(path, text);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(path) = crate::look::path() else { return };
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(path, text);
+        }
     }
 }
 
@@ -266,7 +289,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
     // (always inside the window, scrolling when taller: small windows and phones)
     kn_ui::fitted_window(ctx, "Settings", &mut open, 520.0, |ui| {
         ui.horizontal(|ui| {
-            for (i, name) in ["General", "Rulers", "Auto-Correction", "Sync"].iter().enumerate() {
+            for (i, name) in ["General", "Rulers", "Auto-Correction", #[cfg(not(target_arch = "wasm32"))] "Sync"].iter().enumerate() {
                 if ui.selectable_label(tab == i, RichText::new(*name).size(13.0)).clicked() {
                     tab = i;
                 }
@@ -412,6 +435,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
                     ui.end_row();
                 });
             }
+            #[cfg(not(target_arch = "wasm32"))]
             3 => app.sync.settings_ui(ui),
             _ => {
                 kn_ui::settings_grid(ui, "settings-autocorrect", [16.0, 8.0], |ui| {

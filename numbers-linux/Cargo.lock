@@ -1690,6 +1690,7 @@ dependencies = [
  "kn-format",
  "serde_json",
  "uuid",
+ "web-time",
 ]
 
 [[package]]
@@ -1724,6 +1725,7 @@ dependencies = [
  "epaint",
  "image",
  "jni 0.21.1",
+ "js-sys",
  "kn-format",
  "kn-model",
  "kn-sync",
@@ -1736,6 +1738,10 @@ dependencies = [
  "spellbook",
  "tiny-skia 0.12.0",
  "ureq",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
  "window-vibrancy",
  "winit",
  "wl-clipboard-rs",
@@ -1986,8 +1992,10 @@ dependencies = [
  "serde_json",
  "tiny-skia 0.12.0",
  "ureq",
+ "web-time",
  "winit",
  "winresource",
+ "zip",
 ]
 
 [[package]]
@@ -1997,7 +2005,15 @@ dependencies = [
  "kn-format",
  "kn-model",
  "roxmltree",
+ "web-time",
  "zip",
+]
+
+[[package]]
+name = "nm-web"
+version = "0.5.2"
+dependencies = [
+ "nm-app",
 ]
 
 [[package]]
