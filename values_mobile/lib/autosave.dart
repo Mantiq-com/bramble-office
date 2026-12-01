@@ -27,6 +27,9 @@ String autosavePath({required String folder, required String? path, required Str
   return freeName(folder, stem, own ? extOf(path) : ext);
 }
 
+/// Whether a document is at `path` (a file, or a folder: a document saved as a package).
+bool _there(String path) => FileSystemEntity.typeSync(path) != FileSystemEntityType.notFound;
+
 /// What was open when the app left the screen: the document, where its view was (the app's own
 /// words: a scroll and zoom, a slide, a sheet), and where it came from when another app handed
 /// it over.
@@ -49,7 +52,7 @@ class Session {
       if (!file.existsSync()) return null;
       final j = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
       final path = j['path'] as String?;
-      if (path == null || j['opening'] == true || !File(path).existsSync()) {
+      if (path == null || j['opening'] == true || !_there(path)) {
         file.deleteSync();
         return null;
       }
@@ -157,7 +160,7 @@ class AutoSaver with WidgetsBindingObserver {
     } catch (_) {
       return null;
     }
-    if (!File(to).existsSync()) return null;
+    if (!_there(to)) return null;
     onSaved?.call(to);
     return to;
   }

@@ -208,6 +208,16 @@ void main() {
     expect(Session.take(session), isNull);
   });
 
+  test('a document saved as a package (a folder) is saved and opened again like any other', () {
+    final pkg = '$folder/Deck.numbers';
+    Directory(pkg).createSync();
+    engine.status = {'title': 'Deck', 'edited': true, 'path': pkg};
+    final a = AutoSaver(folder: folder, session: session, ext: 'numbers', status: () => engine.status, save: (p) => engine.status = {...engine.status, 'edited': false})..ready = true;
+    expect(a.saveNow(), pkg);
+    a.remember();
+    expect(Session.take(session)?.path, pkg);
+  });
+
   test('a save that fails keeps the document as changed, and no session points at a missing file', () {
     engine.fails = true;
     engine.type();
