@@ -443,6 +443,8 @@ fn settings_state(app: &App) -> Value {
         "scales": std::iter::once(0).chain(kn_ui::scale::CHOICES).map(|p| json!([p, if p == 0 { "Default".to_string() } else { format!("{p}%") }])).collect::<Vec<_>>(),
         "layouts": kn_ui::form::CHOICES.iter().map(|(v, n)| json!([v, n])).collect::<Vec<_>>(),
         "zooms": crate::chrome::ZOOMS,
+        // Default Zoom's fitting modes, listed before the percentages: [key, name]
+        "fits": crate::settings::DEFAULT_FITS.iter().map(|f| json!([crate::settings::fit_key(*f), crate::settings::fit_label(*f)])).collect::<Vec<_>>(),
         "dark": l.dark,
         "color_theme": l.color_theme,
         "liquid_glass": l.liquid_glass,
@@ -460,6 +462,7 @@ fn settings_state(app: &App) -> Value {
         "fonts": app.canvas.tiles.font_families(),
         "default_font_size": s.default_font_size,
         "default_zoom": s.default_zoom,
+        "default_fit": crate::settings::fit_key(s.default_fit).unwrap_or("none"),
         "author": s.author,
         "ruler_units": s.ruler_units,
         "guides_center": s.guides_center,
@@ -505,7 +508,12 @@ fn set_setting(app: &mut App, ctx: &egui::Context, field: &str, v: &Value) {
         "show_chooser" => s.show_chooser = b,
         "default_font" => s.default_font = st,
         "default_font_size" => s.default_font_size = (n as f32).clamp(6.0, 96.0),
-        "default_zoom" => s.default_zoom = n as f32,
+        // (a percentage chosen: no fitting mode)
+        "default_zoom" => {
+            s.default_zoom = n as f32;
+            s.default_fit = crate::canvas::Fit::None;
+        }
+        "default_fit" => s.default_fit = crate::settings::fit_from_key(&st).unwrap_or(crate::canvas::Fit::None),
         "author" => s.author = st,
         "ruler_units" => s.ruler_units = (n as u8).min(3),
         "guides_center" => s.guides_center = b,

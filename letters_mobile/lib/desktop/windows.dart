@@ -704,9 +704,17 @@ class _SettingsBodyState extends State<_SettingsBody> {
               if (!touch) ...[const DLabel('Zoom'), const SizedBox(width: 8)],
               DCombo<double>(
                 width: 100,
-                text: '${((w['default_zoom'] as num) * 100).round()}%',
-                items: () => [for (final z in w['zooms'] as List) DChoice('${(z * 100).round()}%', (z as num).toDouble(), on: z == w['default_zoom'])],
-                onPick: (v) => widget.set('default_zoom', v),
+                // the fitting modes (Fit Width, Fit Page: negative values, by their place), then the percentages
+                text: [for (final f in w['fits'] as List? ?? []) if (f[0] == w['default_fit']) f[1] as String].firstOrNull ?? '${((w['default_zoom'] as num) * 100).round()}%',
+                items: () {
+                  final fits = w['fits'] as List? ?? [];
+                  final fitting = fits.any((f) => f[0] == w['default_fit']);
+                  return [
+                    for (var i = 0; i < fits.length; i++) DChoice(fits[i][1] as String, -1.0 - i, on: fits[i][0] == w['default_fit']),
+                    for (final z in w['zooms'] as List) DChoice('${(z * 100).round()}%', (z as num).toDouble(), on: !fitting && z == w['default_zoom']),
+                  ];
+                },
+                onPick: (v) => v < 0 ? widget.set('default_fit', (w['fits'] as List)[(-v - 1).round()][0]) : widget.set('default_zoom', v),
               ),
             ]),
           ),

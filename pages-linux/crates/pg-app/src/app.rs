@@ -371,6 +371,7 @@ impl App {
             equation_target: None,
         };
         app.canvas.zoom = app.settings.default_zoom;
+        app.canvas.fit = app.settings.default_fit;
         match files.split_first() {
             Some((p, rest)) if app.automated => {
                 app.open(p);
@@ -475,6 +476,9 @@ impl App {
         // (the touch front end: documents open fitting the width)
         if self.canvas.open_fit_width {
             self.canvas.fit = crate::canvas::Fit::Width;
+        } else if self.settings.default_fit != crate::canvas::Fit::None {
+            // Settings > Default Zoom: Fit Width / Fit Page (the zoom then follows the window)
+            self.canvas.fit = self.settings.default_fit;
         }
         let u = p.ui_state();
         self.ruler = u.ruler;
