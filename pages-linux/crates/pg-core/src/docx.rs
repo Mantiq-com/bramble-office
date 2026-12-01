@@ -2695,6 +2695,7 @@ fn fill_table(p: &mut Pages, h: &mut History, id: kn_format::ObjId, t: &Table, f
 /// Build the Word document into a new Pages document.
 pub fn build(w: &WordDoc) -> Pages {
     let mut p = Pages::new_blank(false);
+    crate::tocnav::list_heading_styles(&mut p.doc);
     // laid out as Word lays it out (anchors are placed from that layout too)
     p.word_layout = true;
     let mut h = History::default();

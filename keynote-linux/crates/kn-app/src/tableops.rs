@@ -296,6 +296,15 @@ pub fn paste_cells(app: &mut App, label: &str, text: Option<&str>) {
             }
         }
     }
+    // paragraphs copied with their formatting: one a row, bold and italic kept
+    let rich = text.and_then(kn_ui::clipboard::rich);
+    if let Some(paras) = rich.as_deref().and_then(|p| kn_model::richpaste::for_cells(p, text.unwrap_or(""))) {
+        for (i, p) in paras.iter().enumerate() {
+            if r0 + (i as u32) < t.rows {
+                doc.format_cell(&mut app.hist, id, r0 + i as u32, c0, p);
+            }
+        }
+    }
     doc.end(&mut app.hist);
     if let Some(e) = err {
         app.notify(format!("Couldn't paste every cell: {e}"));

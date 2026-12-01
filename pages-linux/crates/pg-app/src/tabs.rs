@@ -160,6 +160,7 @@ fn new_empty_tab(app: &mut App) {
     app.tabs.active = app.tabs.slots.len() - 1;
     app.canvas.scroll = egui::Vec2::ZERO;
     app.canvas.zoom = app.settings.default_zoom;
+    app.canvas.fit = app.settings.default_fit;
 }
 
 /// File > New with a document open: a new tab with the template chooser.

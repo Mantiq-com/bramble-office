@@ -117,6 +117,16 @@ pub fn html_frag(html: &str, plain: Option<&str>, fetch: &(dyn Fn(&str) -> Optio
     src.push_str(rest);
     let low = html.to_ascii_lowercase();
     let formatted = ["<b>", "<b ", "<strong", "<i>", "<i ", "<em", "<u>", "<s>", "<strike", "<del", "<a ", "<h1", "<h2", "<h3", "<h4", "<h5", "<h6", "<ul", "<ol", "<li", "<blockquote", "type=\"checkbox\"", "type=checkbox"].iter().any(|t| low.contains(t));
+    // a browser's copy says bold and italic in CSS alone (<span style="font-weight: 700">): the
+    // suite's reader turns it into the plain tags read below
+    let mut formatted = formatted;
+    if !formatted && ["font-weight", "font-style", "text-decoration"].iter().any(|t| low.contains(t)) {
+        let paras = kn_model::richtext::from_html(&src);
+        if kn_model::richtext::has_formatting(&paras) {
+            src = kn_model::richtext::to_html(&paras);
+            formatted = true;
+        }
+    }
     if pics.is_empty() && !formatted {
         return None;
     }

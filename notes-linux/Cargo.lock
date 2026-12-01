@@ -2235,6 +2235,7 @@ dependencies = [
  "ureq",
  "window-vibrancy",
  "winit",
+ "wl-clipboard-rs",
  "zip",
 ]
 

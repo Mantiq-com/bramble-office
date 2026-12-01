@@ -50,3 +50,7 @@ log = "0.4"
 rfd = "0.17.2"
 # clipboard.rs: pictures, copied files and HTML on the clipboard (the same arboard egui-winit uses)
 arboard = { version = "3.7", default-features = false, features = ["image-data", "wayland-data-control"] }
+
+# clipboard.rs: the clipboard's RTF on Wayland (the crate arboard reads Wayland's clipboard with)
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))'.dependencies]
+wl-clipboard-rs = "0.9"

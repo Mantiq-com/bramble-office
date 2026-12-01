@@ -547,6 +547,8 @@ pub fn layout(pages: &Pages, fonts: &mut Fonts, cache: &mut Cache, opts: &Option
     let base_setup = setup.clone();
     let mut out_pages: Vec<Page> = Vec::new();
     let mut headings = Vec::new();
+    // the paragraph styles the table of contents sidebar lists
+    let nav = crate::tocnav::TocNav::new(k);
     // the room the last drop cap takes: (page, column, its right edge, its bottom); the lines
     // beside it start after it, in its paragraph and the next ones (Pages)
     let mut cap_room: Option<(usize, usize, f32, f32)> = None;
@@ -690,7 +692,7 @@ pub fn layout(pages: &Pages, fonts: &mut Fonts, cache: &mut Cache, opts: &Option
                 // the TOC's own settings say which paragraph styles it lists (and in what style);
                 // without them, the heading styles
                 let spec = toc_spec(k, toc);
-                let entries = if spec.is_empty() { toc_entries(body, &headings_of(body, k)) } else { toc_entries_from(body, k, &spec) };
+                let entries = if spec.is_empty() { toc_entries(body, &headings_of(body, k, &nav)) } else { toc_entries_from(body, k, &spec) };
                 let style = k
                     .obj(toc)
                     .and_then(|m| m.find_super("TSWP.ShapeInfoArchive"))
@@ -1150,8 +1152,8 @@ pub fn layout(pages: &Pages, fonts: &mut Fonts, cache: &mut Cache, opts: &Option
                 break;
             }
             let _ = cap_lines;
-            if ex.toc.is_none() && (ex.show_in_toc || is_heading(k, ex.style)) {
-                headings.push((p.start, heading_level(k, ex.style), tb.text[p.start..p.end].to_string(), out_pages.len()));
+            if ex.toc.is_none() && nav.listed(k, ex.style) {
+                headings.push((p.start, nav.level(k, ex.style), tb.text[p.start..p.end].to_string(), out_pages.len()));
             }
             prev_space_after = p.space_after;
             // a Word document: a bottom border's distance and width under the text
@@ -1329,28 +1331,12 @@ fn after_paragraph(_page: &mut Page, _brk: Option<Break>, pi: &mut usize) {
     *pi += 1;
 }
 
-fn is_heading(k: &kn_format::KeyFile, style: Option<ObjId>) -> bool {
-    let name = style.and_then(|s| k.obj(s)).and_then(|m| m.find_super("TSS.StyleArchive")).and_then(|s| s.str("name")).unwrap_or("");
-    name == "Title" || name.starts_with("Heading")
-}
-
-fn heading_level(k: &kn_format::KeyFile, style: Option<ObjId>) -> usize {
-    let name = style.and_then(|s| k.obj(s)).and_then(|m| m.find_super("TSS.StyleArchive")).and_then(|s| s.str("name")).unwrap_or("");
-    match name {
-        "Title" => 0,
-        "Heading" => 1,
-        "Heading 2" => 2,
-        "Heading 3" => 3,
-        _ => 1,
-    }
-}
-
-fn headings_of(body: &Body, k: &kn_format::KeyFile) -> Vec<(usize, usize, String)> {
+fn headings_of(body: &Body, k: &kn_format::KeyFile, nav: &crate::tocnav::TocNav) -> Vec<(usize, usize, String)> {
     body.tb
         .paragraphs
         .iter()
         .zip(&body.extra)
-        .filter(|(p, ex)| ex.toc.is_none() && ex.drawables.is_empty() && (ex.show_in_toc || is_heading(k, ex.style)) && heading_level(k, ex.style) > 0 && !body.tb.text[p.start..p.end].trim().is_empty())
+        .filter(|(p, ex)| ex.toc.is_none() && ex.drawables.is_empty() && nav.listed(k, ex.style) && nav.level(k, ex.style) > 0 && !body.tb.text[p.start..p.end].trim().is_empty())
         .map(|(p, ex)| {
             // the heading's text without footnote numbers
             let text: String = body.tb.text[p.start..p.end]
@@ -1358,7 +1344,7 @@ fn headings_of(body: &Body, k: &kn_format::KeyFile) -> Vec<(usize, usize, String
                 .filter(|(i, _)| !body.spans.iter().any(|s| matches!(s.kind, crate::body::SpanKind::Footnote { .. }) && (s.start..s.end).contains(&(p.start + i))))
                 .map(|(_, c)| c)
                 .collect();
-            (p.start, heading_level(k, ex.style), text)
+            (p.start, nav.level(k, ex.style), text)
         })
         .collect()
 }

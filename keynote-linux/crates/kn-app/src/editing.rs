@@ -114,7 +114,13 @@ pub fn paste_text_as_box(app: &mut App, text: &str) {
         if let Some(st) = storage {
             doc.begin(&mut app.hist, "Paste");
             let len = doc.storage_text(st).len();
-            doc.replace_text(&mut app.hist, st, 0, len, &text);
+            // (copied with its formatting: its emphasis and lists come along)
+            match kn_ui::clipboard::rich(&text) {
+                Some(paras) => {
+                    doc.paste_rich(&mut app.hist, st, 0, len, &paras);
+                }
+                None => doc.replace_text(&mut app.hist, st, 0, len, &text),
+            }
             doc.end(&mut app.hist);
         }
     }

@@ -1433,3 +1433,179 @@ fn word_list_levels_round_trip() {
     // read again: the same lists
     check(&docx::build(&docx::read(&again).unwrap()), "read again");
 }
+
+/// The table of contents sidebar's entries: (level, text).
+fn sidebar_entries(p: &Pages) -> Vec<(usize, String)> {
+    lay(p).headings.iter().map(|(_, level, text, _)| (*level, text.trim().to_string())).collect()
+}
+
+/// A document with nested headings, written into Apple's Blank template as Pages writes one.
+fn nested_headings() -> Pages {
+    use kn_model::edit::History;
+    let mut p = Pages::new_blank(false);
+    let b = p.body_storage().unwrap();
+    let mut h = History::default();
+    let lines = [("Heading", "Chapter One"), ("Body", "Some text."), ("Heading 2", "First part"), ("Body", "More text."), ("Heading 2", "Second part"), ("Heading", "Chapter Two"), ("Heading 2", "Third part"), ("Body", "The end.")];
+    p.doc.begin(&mut h, "Typing");
+    edit::replace(&mut p.doc, &mut h, b, 0, 0, &lines.iter().map(|l| l.1).collect::<Vec<_>>().join("\n"));
+    p.doc.end(&mut h);
+    let mut at = 0;
+    for (style, text) in lines {
+        let id = edit::para_style_named(&p.doc, style).unwrap_or_else(|| panic!("{style} style"));
+        p.doc.begin(&mut h, "Style");
+        assert!(edit::set_para_style(&mut p.doc, &mut h, b, at, at, id));
+        p.doc.end(&mut h);
+        at += text.len() + 1;
+    }
+    p
+}
+
+#[test]
+fn toc_sidebar_lists_the_styles_the_file_ticks() {
+    use kn_model::edit::History;
+    let mut p = nested_headings();
+    let mut h = History::default();
+    // Blank ticks Heading alone, as a new Pages document does
+    assert_eq!(sidebar_entries(&p), [(1, "Chapter One".to_string()), (1, "Chapter Two".to_string())]);
+    // Heading 2 ticked too (Pages' Table of Contents view > Edit): nested under the headings
+    let h2 = edit::para_style_named(&p.doc, "Heading 2").unwrap();
+    p.doc.begin(&mut h, "Table of Contents Styles");
+    tocnav::set_listed(&mut p.doc, &mut h, h2, true);
+    p.doc.end(&mut h);
+    let nested: Vec<(usize, String)> = [(1, "Chapter One"), (2, "First part"), (2, "Second part"), (1, "Chapter Two"), (2, "Third part")].iter().map(|(l, t)| (*l, t.to_string())).collect();
+    assert_eq!(sidebar_entries(&p), nested);
+    // a heading with its own formatting (a variation of the style, without a name) and styles
+    // named in another language are listed all the same
+    let b = p.body_storage().unwrap();
+    p.doc.begin(&mut h, "Align");
+    assert!(edit::set_para_props(&mut p.doc, &mut h, b, 0, 0, &|m| m.set_f32("space_after", 30.0)));
+    p.doc.end(&mut h);
+    for (from, to) in [("Heading", "Titre"), ("Heading 2", "Sous-section")] {
+        let id = edit::para_style_named(&p.doc, from).unwrap();
+        p.doc.file.obj_mut(id).unwrap().msg_mut_or_create("super").set_str("name", to);
+    }
+    assert_eq!(sidebar_entries(&p), nested);
+    // saved and opened again: the same list (the choice is kept in the file)
+    let path = save(&mut p, "E-toc-sidebar.pages");
+    let back = Pages::open(&path).unwrap();
+    assert_eq!(sidebar_entries(&back), nested);
+    assert!(tocnav::styles(&back.doc).iter().any(|(_, name, listed)| name == "Sous-section" && *listed));
+    // unticked again: gone from the list
+    let mut p = back;
+    let h2 = edit::para_style_named(&p.doc, "Sous-section").unwrap();
+    p.doc.begin(&mut h, "Table of Contents Styles");
+    tocnav::set_listed(&mut p.doc, &mut h, h2, false);
+    p.doc.end(&mut h);
+    assert_eq!(sidebar_entries(&p).len(), 2);
+}
+
+#[test]
+fn toc_sidebar_without_a_choice_in_the_file_lists_headings() {
+    // an older file: no paragraph style says whether it is listed
+    let mut p = nested_headings();
+    let ids: Vec<ObjId> = p.file().objects_of("TSWP.ParagraphStyleArchive").map(|(id, _)| id).collect();
+    for id in ids {
+        if let Some(pp) = p.doc.file.obj_mut(id).and_then(|m| m.msg_mut("para_properties")) {
+            pp.fields.retain(|f| f.num != 44);
+        }
+    }
+    let e = sidebar_entries(&p);
+    assert_eq!(e.iter().map(|x| x.0).collect::<Vec<_>>(), [1, 2, 2, 1, 2], "{e:?}");
+    // ticking a style then writes the whole choice into the file
+    let mut h = kn_model::edit::History::default();
+    let h2 = edit::para_style_named(&p.doc, "Heading 2").unwrap();
+    p.doc.begin(&mut h, "Table of Contents Styles");
+    tocnav::set_listed(&mut p.doc, &mut h, h2, false);
+    p.doc.end(&mut h);
+    assert_eq!(sidebar_entries(&p), [(1, "Chapter One".to_string()), (1, "Chapter Two".to_string())]);
+}
+
+#[test]
+fn toc_sidebar_of_imported_documents_nests_headings() {
+    // Markdown, and the same builder Word / web pages / RTF go through
+    let p = import::build(&import::from_markdown("# One\n\ntext\n\n## One A\n\n### Deep\n\n# Two\n"));
+    assert_eq!(sidebar_entries(&p).iter().map(|x| x.0).collect::<Vec<_>>(), [1, 2, 3, 1]);
+    // a Word document laid out as Word does
+    let listed = |p: &Pages, name: &str| tocnav::styles(&p.doc).iter().any(|(_, n, on)| n == name && *on);
+    let w = docx::build(&docx::WordDoc::default());
+    assert!(listed(&w, "Heading") && listed(&w, "Heading 2") && listed(&w, "Heading 3") && !listed(&w, "Body"));
+}
+
+/// What the body's paragraphs look like: (style name, has a list label, its runs as text with
+/// b / i / u marks).
+fn body_shape(p: &Pages) -> Vec<(String, bool, String)> {
+    let l = lay(p);
+    let b = l.body.as_ref().unwrap();
+    b.tb.paragraphs
+        .iter()
+        .zip(&b.extra)
+        .map(|(pa, ex)| {
+            let runs: String = pa.runs.iter().filter(|r| r.end > r.start).map(|r| format!("[{}{}{}{}]", if r.style.bold { "b" } else { "" }, if r.style.italic { "i" } else { "" }, if r.style.underline { "u" } else { "" }, &b.tb.text[r.start..r.end])).collect();
+            (edit::named_style(&p.doc, ex.style).1, pa.label.is_some(), runs)
+        })
+        .collect()
+}
+
+#[test]
+fn rich_text_pasted_from_another_app() {
+    use kn_model::edit::History;
+    use kn_model::richtext;
+    // what LibreOffice Writer offers as text/html for a heading, a paragraph and a list
+    let html = "<html><body><h1 class=\"western\">Report</h1>\n<p>Plain, <b>bold</b> and <i>italic</i> text with a <a href=\"https://example.org/\">link</a>.</p>\n<ul>\n\t<li><p>First</p></li>\n\t<li><p>Second</p>\n\t<ol><li><p>Inner</p></li></ol></li>\n</ul></body></html>";
+    let paras = richtext::for_paste(richtext::from_html(html));
+    let mut p = Pages::new_blank(false);
+    let b = p.body_storage().unwrap();
+    let mut h = History::default();
+    p.doc.begin(&mut h, "Typing");
+    edit::replace(&mut p.doc, &mut h, b, 0, 0, "Before\n");
+    p.doc.end(&mut h);
+    // pasted on the empty line after "Before" (as pg-app's text::paste does)
+    let at = "Before\n".len();
+    let (text, _) = kn_model::richpaste::joined(&paras);
+    p.doc.begin(&mut h, "Paste");
+    edit::replace(&mut p.doc, &mut h, b, at, at, &text);
+    import::format_pasted(&mut p, &mut h, b, at, &paras, true);
+    p.doc.end(&mut h);
+    let shape = body_shape(&p);
+    let want = [
+        ("Body", false, "[Before]"),
+        // (the Heading style is bold itself)
+        ("Heading", false, "[bReport]"),
+        ("Body", false, "[Plain, ][bbold][ and ][iitalic][ text with a ][link][.]"),
+        ("Body", true, "[First]"),
+        ("Body", true, "[Second]"),
+        ("Body", true, "[Inner]"),
+    ];
+    for (got, want) in shape.iter().zip(want) {
+        assert_eq!((got.0.as_str(), got.1), (want.0, want.1), "{shape:?}");
+        // (a link's run may carry the link style's underline)
+        assert_eq!(got.2.replace("[ulink]", "[link]"), want.2, "{shape:?}");
+    }
+    assert_eq!(shape.len(), want.len());
+    // the same from RTF
+    let rtf = r"{\rtf1\ansi{\fonttbl{\f0 Liberation Serif;}}\pard\plain\s1\outlinelevel0 Report\par\pard\plain Plain, {\b bold} and {\i italic}.\par}";
+    let paras = richtext::for_paste(richtext::from_rtf(rtf));
+    let mut p = Pages::new_blank(false);
+    let b = p.body_storage().unwrap();
+    let (text, _) = kn_model::richpaste::joined(&paras);
+    p.doc.begin(&mut h, "Paste");
+    edit::replace(&mut p.doc, &mut h, b, 0, 0, &text);
+    import::format_pasted(&mut p, &mut h, b, 0, &paras, true);
+    p.doc.end(&mut h);
+    let shape = body_shape(&p);
+    assert_eq!(shape[0], ("Heading".to_string(), false, "[bReport]".to_string()), "{shape:?}");
+    assert_eq!(shape[1].2, "[Plain, ][bbold][ and ][iitalic][.]", "{shape:?}");
+    // the result is a file Pages' own checks pass
+    save(&mut p, "E-rich-paste.pages");
+    // the shared paste (Keydeck, Values: text boxes and cells): emphasis and lists
+    let mut p = Pages::new_blank(false);
+    let b = p.body_storage().unwrap();
+    let paras = richtext::for_paste(richtext::from_html("<p>One <b>two</b></p><ul><li>item</li></ul><p>end</p>"));
+    p.doc.begin(&mut h, "Paste");
+    let n = p.doc.paste_rich(&mut h, b, 0, 0, &paras);
+    p.doc.end(&mut h);
+    assert_eq!(n, "One two\nitem\nend".len());
+    let shape = body_shape(&p);
+    assert_eq!(shape.iter().map(|s| (s.1, s.2.as_str())).collect::<Vec<_>>(), [(false, "[One ][btwo]"), (true, "[item]"), (false, "[end]")], "{shape:?}");
+    save(&mut p, "E-rich-paste-shared.pages");
+}
