@@ -76,6 +76,12 @@ class UserTheme {
 
   String? _raw(String key, bool light) => (light ? _light : _dark)[key] ?? _common[key];
 
+  /// The theme's word for `key` (lower case, unquoted), if it sets one.
+  String? word(String key, bool light) => _raw(key, light)?.replaceAll('"', '').trim().toLowerCase();
+
+  /// The theme's number for `key`, if it sets one.
+  double? number(String key, bool light) => double.tryParse(_raw(key, light)?.trim() ?? '');
+
   /// The theme's colour for `key` in this appearance (null: not set, or not a colour read here).
   Color? color(String key, bool light, {int depth = 0}) {
     final v = _raw(key, light);

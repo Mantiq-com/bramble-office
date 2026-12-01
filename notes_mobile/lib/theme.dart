@@ -35,6 +35,17 @@ class Palette {
   /// A custom theme's colour for `key`, else Notes' own.
   Color _u(String key, Color base) => UserTheme.active?.color(key, light) ?? base;
 
+  /// A custom theme's icon colour (icon-color; null: Notes' own).
+  Color? get themeIcon => UserTheme.active?.color('icon-color', light);
+
+  /// A glass button's corner radius for its height `h`: round, unless a custom theme's
+  /// button-shape asks for rounded squares (button-radius) or square ones.
+  double buttonRadius(double h) => switch (UserTheme.active?.word('button-shape', light)) {
+    'square' => 0,
+    'rounded' => (UserTheme.active?.number('button-radius', light) ?? 8).clamp(0, h / 2),
+    _ => h / 2,
+  };
+
   static const lightPalette = Palette._(true);
   static const darkPalette = Palette._(false);
 
@@ -166,5 +177,21 @@ ThemeData notesTheme(Brightness b) {
     scaffoldBackgroundColor: p.grouped,
     colorScheme: ColorScheme.fromSeed(seedColor: p.accent, brightness: b, primary: p.accent, surface: p.card),
     textSelectionTheme: TextSelectionThemeData(cursorColor: p.accent, selectionColor: p.accent.withValues(alpha: 0.32), selectionHandleColor: p.accent),
+    // (which custom theme: choosing another redraws everything, even one in Notes' own colours)
+    extensions: [ThemeFile(UserTheme.active?.path ?? '')],
   );
+}
+
+/// The custom theme in use, as part of the app's ThemeData.
+class ThemeFile extends ThemeExtension<ThemeFile> {
+  const ThemeFile(this.path);
+  final String path;
+  @override
+  ThemeFile copyWith({String? path}) => ThemeFile(path ?? this.path);
+  @override
+  ThemeFile lerp(ThemeFile? other, double t) => t < 0.5 ? this : (other ?? this);
+  @override
+  bool operator ==(Object other) => other is ThemeFile && other.path == path;
+  @override
+  int get hashCode => path.hashCode;
 }

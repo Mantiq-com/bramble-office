@@ -70,10 +70,10 @@ Offset pressGrow(double grow, double px) {
 double lightAmp(double w, bool lightMode) => lightMode ? 0 : 0.16 + (0.02 - 0.16) * ((w - 120) / 110).clamp(0.0, 1.0);
 
 /// The pressed capsule's light: white over the glass, strongest at `at`, inside the capsule.
-void paintPressLight(Canvas c, Rect cap, Offset at, PressLook l, double amp) {
+void paintPressLight(Canvas c, Rect cap, Offset at, PressLook l, double amp, {double? radius}) {
   if (l.light <= 0 || amp <= 0) return;
-  final r = cap.height / 2;
-  final centre = Offset(at.dx.clamp(cap.left + r * 0.5, cap.right - r * 0.5), cap.center.dy);
+  final r = radius ?? cap.height / 2;
+  final centre = Offset(at.dx.clamp(cap.left + cap.height / 4, cap.right - cap.height / 4), cap.center.dy);
   final reach = [cap.topLeft, cap.topRight, cap.bottomLeft, cap.bottomRight].map((p) => (p - centre).distance).reduce(math.max);
   const n = 32;
   final stops = [for (var k = 0; k <= n; k++) k / n];

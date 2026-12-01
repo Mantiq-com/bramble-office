@@ -107,19 +107,20 @@ class _GlassPressState extends State<_GlassPress> with SingleTickerProviderState
       // (the same widgets pressed or not, so the button under it keeps its tap)
       child: Transform.scale(
         scale: p == null || l == null ? 1 : (_size.width + 2 * pressGrow(l.grow, 1 / MediaQuery.devicePixelRatioOf(context)).dx) / _size.width,
-        child: CustomPaint(foregroundPainter: p == null || l == null ? null : _PressLight(p.glow, l, widget.light), child: widget.child),
+        child: CustomPaint(foregroundPainter: p == null || l == null ? null : _PressLight(p.glow, l, widget.light, widget.radius), child: widget.child),
       ),
     );
   }
 }
 
 class _PressLight extends CustomPainter {
-  _PressLight(this.at, this.l, this.light);
+  _PressLight(this.at, this.l, this.light, this.radius);
+  final double radius;
   final Offset at;
   final PressLook l;
   final bool light;
   @override
-  void paint(Canvas c, Size s) => paintPressLight(c, Offset.zero & s, at, l, lightAmp(s.width, light));
+  void paint(Canvas c, Size s) => paintPressLight(c, Offset.zero & s, at, l, lightAmp(s.width, light), radius: radius);
   @override
   bool shouldRepaint(_PressLight o) => true;
 }
@@ -176,14 +177,14 @@ class GlassButton extends StatelessWidget {
       button: true,
       label: semantic,
       child: Glass(
-        radius: size / 2,
+        radius: p.buttonRadius(size),
         tint: tinted ? p.accent : null,
         pressable: onTap != null,
         child: Pressable(
           onTap: onTap,
           child: SizedBox.square(
             dimension: size,
-            child: glyphIcon(icon, iconSize, tinted ? Colors.white : (color ?? (onTap == null ? p.tertiary : p.label))),
+            child: glyphIcon(icon, iconSize, tinted ? Colors.white : (color ?? (onTap == null ? p.tertiary : (p.themeIcon ?? p.label)))),
           ),
         ),
       ),
@@ -201,7 +202,7 @@ class GlassGroup extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     return Glass(
-      radius: height / 2,
+      radius: p.buttonRadius(height),
       pressable: items.any((i) => i.onTap != null),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -219,8 +220,8 @@ class GlassGroup extends StatelessWidget {
                       padding: EdgeInsets.symmetric(horizontal: i.label == null ? 0 : 14),
                       child: Center(
                         child: i.label != null
-                            ? Text(i.label!, style: Type.text(17, i.onTap == null ? p.tertiary : (i.color ?? p.label), weight: FontWeight.w500))
-                            : glyphIcon(i.icon!, 22, i.onTap == null ? p.tertiary : (i.color ?? p.label)),
+                            ? Text(i.label!, style: Type.text(17, i.onTap == null ? p.tertiary : (i.color ?? p.themeIcon ?? p.label), weight: FontWeight.w500))
+                            : glyphIcon(i.icon!, 22, i.onTap == null ? p.tertiary : (i.color ?? p.themeIcon ?? p.label)),
                       ),
                     ),
                   ),

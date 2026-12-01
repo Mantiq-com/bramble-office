@@ -1,7 +1,8 @@
 import 'dart:io';
 
-import 'package:flutter/painting.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:notes/theme.dart';
 import 'package:notes/user_theme.dart';
 
 void main() {
@@ -24,5 +25,22 @@ void main() {
       expect(t.name, file.replaceAll('.css', ''));
       expect(t.color('accent', true), isNotNull);
     }
+  });
+
+  test('a chosen theme reaches Notes: its icons, button shape and accent, and redraws the app', () {
+    final before = notesTheme(Brightness.light);
+    UserTheme.active = UserTheme.parse(File('assets/themes/ios-orange.css').readAsStringSync(), '/x/iOS Orange.css');
+    final p = Palette.lightPalette;
+    expect(p.accent, const Color(0xFFFF9500));
+    expect(p.themeIcon, const Color(0xFFFF9500));
+    expect(p.buttonRadius(48), 10);
+    expect(notesTheme(Brightness.light) == before, isFalse);
+    // iOS Yellow (Notes' own yellow) still shows: yellow icons, rounded squares
+    UserTheme.active = UserTheme.parse(File('assets/themes/ios-yellow.css').readAsStringSync(), '/x/iOS Yellow.css');
+    expect(Palette.darkPalette.themeIcon, const Color(0xFFFFD60A));
+    expect(Palette.darkPalette.buttonRadius(48), 10);
+    UserTheme.active = null;
+    expect(p.buttonRadius(48), 24);
+    expect(p.themeIcon, isNull);
   });
 }

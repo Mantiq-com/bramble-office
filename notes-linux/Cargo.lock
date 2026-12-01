@@ -2547,7 +2547,7 @@ dependencies = [
 
 [[package]]
 name = "nt-app"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "eframe",
  "egui",
@@ -2569,7 +2569,7 @@ dependencies = [
 
 [[package]]
 name = "nt-core"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "aes-gcm",
  "aes-kw",
@@ -2587,7 +2587,7 @@ dependencies = [
 
 [[package]]
 name = "nt-ffi"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "kn-model",
  "nt-core",
