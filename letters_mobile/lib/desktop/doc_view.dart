@@ -88,6 +88,24 @@ class DocViewState extends State<DocView> with TickerProviderStateMixin {
   Offset _docAtFocal = Offset.zero;
 
   double get zoom => _zoom;
+
+  /// The document point at the view's top-left.
+  Offset get scroll => _scroll;
+
+  /// Back where the view was (a document opened again as it was left): that zoom, when it
+  /// isn't the one it opened at, and that scroll.
+  void showAt(Offset scroll, double zoom) {
+    _fling.stop();
+    _readGeometry(e.geometry());
+    if ((zoom - _zoom).abs() > 1e-3) {
+      _zoom = zoom.clamp(0.25, 4.0);
+      e.scroll(_scroll.dx, _scroll.dy, _zoom);
+      _readGeometry(e.geometry());
+    }
+    _scroll = _clampScroll(scroll, _zoom);
+    _sync();
+    refresh();
+  }
   double get _shownZoom => _pinchZoom ?? _zoom;
   Offset get _shownScroll => _pinchZoom != null ? _pinchScroll : _scroll;
 

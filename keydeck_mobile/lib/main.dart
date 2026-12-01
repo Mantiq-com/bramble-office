@@ -31,6 +31,7 @@ import 'desktop/toolbar.dart';
 import 'desktop/touch_menu.dart';
 import 'desktop/widgets.dart';
 import 'desktop/windows.dart';
+import 'autosave.dart';
 import 'doc_files.dart';
 import 'engine.dart';
 import 'sync.dart';
@@ -56,13 +57,18 @@ Future<void> main() async {
     final err = engine.open(open);
     if (err != null) stderr.writeln('KEYDECK_OPEN: $err');
   }
-  runApp(RepaintBoundary(key: appShot, child: KeydeckApp(engine: engine)));
+  // what was open last time opens again, in place of the theme chooser (autosave.dart)
+  final sessionFile = File('$home/session.json');
+  final session = open != null ? null : Session.take(sessionFile);
+  runApp(RepaintBoundary(key: appShot, child: KeydeckApp(engine: engine, sessionFile: sessionFile, session: session)));
   startTestSnapshots(appShot, type: (t) => _typeHook?.call(t), key: (k) => _keyHook?.call(k), phoneSize: (z) => testPhone.value = z);
 }
 
 class KeydeckApp extends StatelessWidget {
-  const KeydeckApp({super.key, required this.engine});
+  const KeydeckApp({super.key, required this.engine, required this.sessionFile, this.session});
   final Engine engine;
+  final File sessionFile;
+  final Session? session;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -71,7 +77,7 @@ class KeydeckApp extends StatelessWidget {
         theme: ThemeData(useMaterial3: true, fontFamily: 'Carlito', splashFactory: NoSplash.splashFactory),
         // (Settings > Scaling: everything, menus and windows too)
         builder: (ctx, child) => _testPhone(UiScaled(child: _testKeyboard(child ?? const SizedBox()))),
-        home: DocScreen(engine: engine),
+        home: DocScreen(engine: engine, sessionFile: sessionFile, session: session),
       );
 }
 
@@ -128,8 +134,12 @@ bool isCompact(BuildContext context, Map<String, dynamic> chrome) {
 }
 
 class DocScreen extends StatefulWidget {
-  const DocScreen({super.key, required this.engine});
+  const DocScreen({super.key, required this.engine, required this.sessionFile, this.session});
   final Engine engine;
+
+  /// Where what's open is written down, and what was open last time (to open again).
+  final File sessionFile;
+  final Session? session;
 
   @override
   State<DocScreen> createState() => _DocScreenState();
@@ -170,12 +180,38 @@ class _DocScreenState extends State<DocScreen> {
   /// Settings > Sync: the app's folder kept in step with the server (null until it's found).
   SyncRunner? _sync;
 
+  /// Changes saved by themselves, and what's open remembered for the next start (autosave.dart).
+  AutoSaver? _auto;
+
+  /// The last session is open again (or there was none).
+  bool _restored = false;
+
   @override
   void initState() {
     super.initState();
     _read();
     appFolder().then((r) async {
       _folder = r.$2;
+      _auto = AutoSaver(
+        folder: r.$2,
+        session: widget.sessionFile,
+        ext: 'key',
+        status: () => _status,
+        save: e.save,
+        // (saving ends a text's editing: not while it's typed in, but when the app is left)
+        typing: () => _status['editingText'] == true,
+        place: () => {'slide': _current},
+        from: _files.from,
+        onSaved: (path) {
+          // (the engine's "Saved <path>": it saved by itself, nothing to say)
+          e.action('msg:');
+          _sync?.saved(path);
+          _read();
+          _refreshAll();
+        },
+      )
+        ..ready = _restored
+        ..start();
       final device = await _files.device();
       if (!mounted) return;
       setState(() => _sync = SyncRunner(root: r.$1, device: device, open: () => _status['path'] as String?, onChanged: _synced)..start());
@@ -186,7 +222,28 @@ class _DocScreenState extends State<DocScreen> {
     _files.onError = (m) {
       if (mounted) _toast(m);
     };
-    WidgetsBinding.instance.addPostFrameCallback((_) => _files.start());
+    // the last session's presentation first, then one another app starts the app with
+    final last = widget.session;
+    if (last == null) {
+      _restored = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _files.start());
+    } else {
+      if (last.from != null) _files.restore(last.from!);
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        await _openFile(last.path);
+        if (!mounted) return;
+        // back on the slide it was left at (when the presentation did open)
+        final slide = last.place['slide'];
+        if (_status['path'] == last.path && slide is int && slide > 0) {
+          e.action('slide:$slide');
+          _refreshAll();
+        }
+        _restored = true;
+        _auto?.ready = true;
+        _auto?.remember();
+        _files.start();
+      });
+    }
     _typeHook = (t) {
       // into a focused field of a window, else the slide
       final field = FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>();
@@ -230,6 +287,7 @@ class _DocScreenState extends State<DocScreen> {
   @override
   void dispose() {
     _sync?.dispose();
+    _auto?.dispose();
     super.dispose();
   }
 
@@ -298,6 +356,7 @@ class _DocScreenState extends State<DocScreen> {
         if (mounted) setState(() => _message = null);
       });
     }
+    _auto?.changed();
   }
 
   /// Web pages and mail links the engine opened (a link in the show, Support Development…):
@@ -359,6 +418,8 @@ class _DocScreenState extends State<DocScreen> {
   /// Opens a presentation on the engine's own thread, the desktop's "Opening…" panel showing
   /// once it takes a moment.
   Future<void> _openFile(String path) async {
+    // (the presentation open now is saved first: this one opens in a tab beside it)
+    _auto?.flush();
     final err = await openWithPanel(context, e, Look(_chrome), path);
     if (!mounted) return;
     if (err != null) _toast("Couldn't open it: $err");
@@ -418,7 +479,11 @@ class _DocScreenState extends State<DocScreen> {
     final out = '${dir.path}/$title.$ext';
     final f = File(out);
     if (f.existsSync()) f.deleteSync();
+    // (a copy for the system's picker: the presentation stays the one it was, saved where it is)
+    final was = _status['path'] as String?;
     final err = export ? e.export(out) : e.save(out);
+    if (!export && was != null && was != out && File(was).existsSync()) e.save(was);
+    if (!export) e.action('msg:');
     if (err != null || !f.existsSync()) {
       _toast("Couldn't save${err == null ? '' : ': $err'}");
       return false;
@@ -519,9 +584,12 @@ class _DocScreenState extends State<DocScreen> {
         return _popAction('media:Choose Photo or Video…');
       // a new presentation in a tab of its own: the theme chooser shows there
       case 'New…':
+        _auto?.flush();
         e.action('tab:new');
         return _refreshAll();
       case 'Close Tab' || 'Close Window' || 'Close All' || 'Close':
+        // (it's saved by itself first: only one that couldn't be is asked about)
+        _auto?.flush();
         e.action('close');
         _refreshAll();
         return _askUnsaved();
@@ -753,10 +821,14 @@ class _DocScreenState extends State<DocScreen> {
                             // the presentations' tabs (two or more): under the toolbar's room
                             if (_status['tabs'] != null) ...[
                               SizedBox(height: floatH),
-                              DocTabBar(engine: e, s: _status['tabs'] as Map<String, dynamic>, onChanged: () {
-                                _refreshAll();
-                                _askUnsaved();
-                              }),
+                              // (going to another tab, or closing this one: its presentation is saved first)
+                              Listener(
+                                onPointerDown: (_) => _auto?.flush(),
+                                child: DocTabBar(engine: e, s: _status['tabs'] as Map<String, dynamic>, onChanged: () {
+                                  _refreshAll();
+                                  _askUnsaved();
+                                }),
+                              ),
                             ],
                             Expanded(
                               child: open && _status['view'] == 'LightTable'

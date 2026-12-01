@@ -28,6 +28,7 @@ import 'desktop/toolbar.dart';
 import 'desktop/touch_menu.dart';
 import 'desktop/colors.dart';
 import 'desktop/windows.dart';
+import 'autosave.dart';
 import 'doc_files.dart';
 import 'engine.dart';
 import 'sync.dart';
@@ -49,13 +50,19 @@ Future<void> main() async {
   final view = WidgetsBinding.instance.platformDispatcher.views.first;
   final size = view.physicalSize / view.devicePixelRatio;
   engine.start(home, size.width, size.height);
-  runApp(RepaintBoundary(key: appShot, child: LettersApp(engine: engine)));
+  // what was open last time opens again, in place of the template chooser (autosave.dart)
+  final sessionFile = File('$home/session.json');
+  final session = Session.take(sessionFile);
+  if (session != null) engine.inspectorSet('dlg.chooser.browse', null);
+  runApp(RepaintBoundary(key: appShot, child: LettersApp(engine: engine, sessionFile: sessionFile, session: session)));
   startTestSnapshots(appShot, type: (t) => _typeHook?.call(t), key: (k) => _keyHook?.call(k));
 }
 
 class LettersApp extends StatelessWidget {
-  const LettersApp({super.key, required this.engine});
+  const LettersApp({super.key, required this.engine, required this.sessionFile, this.session});
   final Engine engine;
+  final File sessionFile;
+  final Session? session;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -64,7 +71,7 @@ class LettersApp extends StatelessWidget {
         theme: ThemeData(useMaterial3: true, fontFamily: 'Carlito', splashFactory: NoSplash.splashFactory),
         // (Settings > Scaling: everything, menus and windows too)
         builder: (ctx, child) => _testPhone(UiScaled(child: _testKeyboard(child ?? const SizedBox()))),
-        home: DocScreen(engine: engine),
+        home: DocScreen(engine: engine, sessionFile: sessionFile, session: session),
       );
 }
 
@@ -100,8 +107,12 @@ Widget _testKeyboard(Widget child) {
 }
 
 class DocScreen extends StatefulWidget {
-  const DocScreen({super.key, required this.engine});
+  const DocScreen({super.key, required this.engine, required this.sessionFile, this.session});
   final Engine engine;
+
+  /// Where what's open is written down, and what was open last time (to open again).
+  final File sessionFile;
+  final Session? session;
 
   @override
   State<DocScreen> createState() => _DocScreenState();
@@ -139,12 +150,39 @@ class _DocScreenState extends State<DocScreen> {
   /// Settings > Sync: the app's folder kept in step with the server (null until it's found).
   SyncRunner? _sync;
 
+  /// Changes saved by themselves, and what's open remembered for the next start (autosave.dart).
+  AutoSaver? _auto;
+
+  /// The last session is open again (or there was none).
+  bool _restored = false;
+
   @override
   void initState() {
     super.initState();
     _read();
     appFolder().then((r) async {
       _folder = r.$2;
+      _auto = AutoSaver(
+        folder: r.$2,
+        session: widget.sessionFile,
+        ext: 'pages',
+        status: () => _status,
+        save: e.save,
+        place: () {
+          final d = _doc.currentState;
+          return d == null ? const {} : {'x': d.scroll.dx, 'y': d.scroll.dy, 'zoom': d.zoom};
+        },
+        from: _files.from,
+        onSaved: (path) {
+          // (the engine's "Saved <path>": it saved by itself, nothing to say)
+          e.action('msg:');
+          _sync?.saved(path);
+          _read();
+          _refreshAll();
+        },
+      )
+        ..ready = _restored
+        ..start();
       final device = await _files.device();
       if (!mounted) return;
       setState(() => _sync = SyncRunner(root: r.$1, device: device, open: () => _status['path'] as String?, onChanged: _synced)..start());
@@ -155,7 +193,23 @@ class _DocScreenState extends State<DocScreen> {
     _files.onError = (m) {
       if (mounted) _toast(m);
     };
-    WidgetsBinding.instance.addPostFrameCallback((_) => _files.start());
+    // the last session's document first, then one another app starts the app with
+    final last = widget.session;
+    if (last == null) {
+      _restored = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _files.start());
+    } else {
+      if (last.from != null) _files.restore(last.from!);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _openPath(last.path, null, () {
+            // back where the view was (when the document did open)
+            final x = last.place['x'], y = last.place['y'], zoom = last.place['zoom'];
+            if (_status['path'] == last.path && x is num && y is num && zoom is num) _doc.currentState?.showAt(Offset(x.toDouble(), y.toDouble()), zoom.toDouble());
+            _restored = true;
+            _auto?.ready = true;
+            _auto?.remember();
+            _files.start();
+          }));
+    }
     _typeHook = (t) {
       // into a focused text field (the find bar's), else the document
       final field = FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>();
@@ -182,6 +236,7 @@ class _DocScreenState extends State<DocScreen> {
   @override
   void dispose() {
     _sync?.dispose();
+    _auto?.dispose();
     super.dispose();
   }
 
@@ -231,6 +286,7 @@ class _DocScreenState extends State<DocScreen> {
         if (mounted) setState(() => _message = null);
       });
     }
+    _auto?.changed();
   }
 
   void _refreshAll() => _doc.currentState?.refresh();
@@ -293,7 +349,9 @@ class _DocScreenState extends State<DocScreen> {
   }
 
   /// Opens `path` with the "Opening…" panel up while the engine reads it on another thread.
-  void _openPath(String path, [String? name]) {
+  void _openPath(String path, [String? name, VoidCallback? then]) {
+    // (the document open now is saved first: this one opens over it, or in a tab beside it)
+    _auto?.flush();
     setState(() => _opening = name ?? path.split('/').last);
     e.openBegin(path);
     _openTimer?.cancel();
@@ -303,6 +361,7 @@ class _DocScreenState extends State<DocScreen> {
       _openTimer = null;
       if (mounted) setState(() => _opening = null);
       _refreshAll();
+      then?.call();
     });
   }
 
@@ -356,7 +415,11 @@ class _DocScreenState extends State<DocScreen> {
       final err = e.export(out);
       if (err != null) return _toast("Couldn't export: $err");
     } else {
+      // (a copy for the system's picker: the document stays the one it was, saved where it is)
+      final was = _status['path'] as String?;
       e.save(out);
+      if (was != null && was != out && File(was).existsSync()) e.save(was);
+      e.action('msg:');
     }
     if (!f.existsSync()) return _toast("Couldn't save");
     final saved = await FilePicker.saveFile(fileName: '$title.$ext', bytes: await f.readAsBytes());
@@ -402,6 +465,8 @@ class _DocScreenState extends State<DocScreen> {
     if (cmd.startsWith('open:')) {
       return _openPath(cmd.substring(5));
     } else {
+      // (leaving the document: it's saved first, so nothing asks and nothing is lost)
+      if (const {'New…', 'Close', 'Close All'}.contains(cmd)) _auto?.flush();
       e.run(cmd);
     }
     _refreshAll();
@@ -590,7 +655,8 @@ class _DocScreenState extends State<DocScreen> {
                         // sidebar and the pages
                         if (tabs != null) ...[
                           SizedBox(height: floatH),
-                          DocTabBar(engine: e, s: tabs, onChanged: _refreshAll),
+                          // (going to another tab: this one's document is saved first)
+                          Listener(onPointerDown: (_) => _auto?.flush(), child: DocTabBar(engine: e, s: tabs, onChanged: _refreshAll)),
                         ],
                         Expanded(
                           child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -651,6 +717,7 @@ class _DocScreenState extends State<DocScreen> {
                           _refreshAll();
                           return _openPath(v as String);
                         }
+                        if (b == 'create') _auto?.flush();
                         e.inspectorSet('dlg.chooser.$b', v);
                         _refreshAll();
                       }, onBrowse: () {

@@ -136,6 +136,10 @@ class AppState extends ChangeNotifier {
   Place place = const AllNotes();
   String? noteId;
 
+  /// The app started back on the note it was left at (session.dart): a phone opens on it, over
+  /// its list, once.
+  bool resume = false;
+
   /// Several notes picked in the list with a keyboard (Shift / Ctrl with a tap, Shift+arrows,
   /// Ctrl+A): delete, move, pin and export act on them all, and the note column says
   /// "N Notes Selected". Empty, or the open note alone: no multi-selection.
