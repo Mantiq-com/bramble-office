@@ -228,8 +228,8 @@ pub(crate) fn title_apply(app: &mut App, name: &str, dir: Option<std::path::Path
 /// The capsules behind the buttons: the suite's (kn_ui::capsule), Numbers' dark capsules in dark
 /// mode.
 pub(crate) fn paint_capsules(ui: &egui::Ui, idx: egui::layers::ShapeIdx, caps: &[Rect]) {
-    let shapes = kn_ui::capsule::shapes(ui.ctx(), caps, &|c| kn_ui::capsule::dark_rimmed(c, crate::look::capsule_fill()));
-    ui.painter().set(idx, egui::Shape::Vec(shapes));
+    // (under Liquid Glass a press grows its capsule and lights it: kn_ui::press)
+    kn_ui::press::paint_capsules(ui, idx, caps, &|c| kn_ui::capsule::dark_rimmed(c, crate::look::capsule_fill()));
 }
 
 pub const ZOOMS: [f32; 9] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0];

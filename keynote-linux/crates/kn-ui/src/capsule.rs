@@ -27,6 +27,12 @@ pub const RIM_BOOST: f32 = 1.6;
 /// and rim, as on white it all but vanishes), the classic look's flat strip, `dark` (the app's
 /// own solid dark capsule) in dark mode, and the light capsules on white.
 pub fn shapes(ctx: &egui::Context, caps: &[Rect], dark: &dyn Fn(Rect) -> Vec<egui::Shape>) -> Vec<egui::Shape> {
+    shapes_pressed(ctx, caps, dark, None)
+}
+
+/// `shapes`, with a press on one of the capsules playing (press.rs; Liquid Glass only): that
+/// capsule drawn grown, the press's light over its glass.
+pub fn shapes_pressed(ctx: &egui::Context, caps: &[Rect], dark: &dyn Fn(Rect) -> Vec<egui::Shape>, press: Option<crate::press::Pressed>) -> Vec<egui::Shape> {
     let light = theme::is_light();
     let px = 1.0 / ctx.pixels_per_point();
     // a custom theme's toolbar buttons: its shape (pill, rounded, square), fill and outline
@@ -44,16 +50,26 @@ pub fn shapes(ctx: &egui::Context, caps: &[Rect], dark: &dyn Fn(Rect) -> Vec<egu
             .collect();
     }
     if glass::enabled() {
-        if !light {
-            return caps.iter().flat_map(|c| glass::shapes(ctx, *c, c.height() / 2.0, true)).collect();
-        }
         let mut out = Vec::new();
-        for c in caps {
-            let c = snap_px(*c, px);
+        for (i, c) in caps.iter().enumerate() {
+            // (the pressed capsule: grown, off the pixel grid while it moves so it grows smoothly)
+            let hit = press.filter(|p| p.index == i);
+            let c = match hit {
+                Some(p) => p.rect,
+                None if light => snap_px(*c, px),
+                None => *c,
+            };
             let r = c.height() / 2.0;
-            out.push(under_shadow(c, r));
+            if light {
+                out.push(under_shadow(c, r));
+            }
             out.extend(glass::shapes(ctx, c, r, true));
-            out.push(egui::Shape::Mesh(edges(c, px).into()));
+            if let Some(p) = hit {
+                out.push(crate::press::light_mesh(c, p.glow, p.look.light, p.look.front, crate::press::light_amp(c.width(), light)));
+            }
+            if light {
+                out.push(egui::Shape::Mesh(edges(c, px).into()));
+            }
         }
         out
     } else if glass::classic() {

@@ -589,7 +589,8 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             egui::Shape::rect_stroke(c, r, Stroke::new(1.0, Color32::from_white_alpha(22)), egui::StrokeKind::Inside),
         ]
     };
-    ui.painter().set(painter_idx, egui::Shape::Vec(capsule::shapes(ui.ctx(), &caps, &dark)));
+    // (under Liquid Glass a press grows its capsule and lights it: kn_ui::press)
+    kn_ui::press::paint_capsules(ui, painter_idx, &caps, &dark);
     app.tb.rects = rects;
     if let Some(i) = drag_start {
         app.tb.drag = Some(Payload::Item { id: list[i].clone(), from: Some(i) });

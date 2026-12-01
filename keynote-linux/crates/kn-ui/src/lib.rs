@@ -20,6 +20,7 @@ pub mod glass;
 pub mod gpu;
 pub mod media;
 pub mod icons;
+pub mod press;
 pub mod scale;
 pub mod snap;
 pub mod spell;

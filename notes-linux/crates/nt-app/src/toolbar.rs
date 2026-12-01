@@ -463,7 +463,8 @@ fn lay_row(app: &mut App, ui: &mut egui::Ui, list: &[String], idx: &[usize], are
 /// The capsules behind the buttons: Letters' chrome::paint_capsules (liquid glass when on, the
 /// classic strip, Numbers' dark capsules, the light glass).
 fn paint_capsules(ui: &egui::Ui, idx: egui::layers::ShapeIdx, caps: &[Rect]) {
-    ui.painter().set(idx, egui::Shape::Vec(capsule_shapes(ui, caps)));
+    // (under Liquid Glass a press grows its capsule and lights it: kn_ui::press)
+    kn_ui::press::paint_capsules(ui, idx, caps, &|c| kn_ui::capsule::dark_rimmed(c, look::capsule_fill()));
 }
 
 /// (kn_ui::capsule, shared with the suite's apps: glass, classic, Notes' dark rimmed and light
