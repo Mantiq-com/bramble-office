@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import 'app.dart';
 import 'engine.dart';
 import 'model.dart';
+import 'session.dart';
 import 'state.dart';
 import 'sync.dart';
 import 'test_snap.dart';
@@ -67,6 +68,10 @@ Future<void> main() async {
   await state.reload();
   state.sync = SyncRunner(state)..start();
   state.place = state.defaultPlace;
+  // back on the note the app was left at (session.dart)
+  final sessionFile = File('$home/session.json');
+  resumeSession(state, readSession(sessionFile));
+  SessionKeeper(state, sessionFile).start();
   // (the automated checks: NOTES_OPEN=<a note's title> opens it)
   final open = Platform.environment['NOTES_OPEN'];
   if (open != null) {

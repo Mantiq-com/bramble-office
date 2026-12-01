@@ -77,6 +77,17 @@ class SheetViewState extends State<SheetView> with TickerProviderStateMixin {
   Offset _sheetAtFocal = Offset.zero;
 
   double get zoom => _zoom;
+
+  /// The sheet point at the view's top-left.
+  Offset get scroll => _scroll;
+
+  /// Back where the view was (a spreadsheet opened again as it was left).
+  void showAt(Offset scroll, double zoom) {
+    _fling.stop();
+    _readGeometry(e.geometry());
+    _commitZoom(zoom.clamp(0.25, 4.0), Offset.zero, scroll);
+    refresh();
+  }
   double get _shownZoom => _pinchZoom ?? _zoom;
   Offset get _shownScroll => _pinchZoom != null ? _pinchScroll : _scroll;
 

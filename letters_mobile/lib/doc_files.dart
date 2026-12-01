@@ -101,6 +101,9 @@ class DocFiles {
   /// Where the document at `path` came from (null: not from another app, or no longer).
   Incoming? from(String? path) => path == null ? null : _from[path];
 
+  /// A document opened again after the app was closed: where it came from, as it was.
+  void restore(Incoming i) => _from[i.path] = i;
+
   /// Saved elsewhere since: no longer written back.
   void forget(String path) => _from.remove(path);
 

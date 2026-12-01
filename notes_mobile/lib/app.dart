@@ -169,6 +169,16 @@ class _NotesHomeState extends State<NotesHome> {
     child: Navigator(
       key: _phone,
       onGenerateRoute: (_) => CupertinoPageRoute(builder: (_) => _folders(sidebar: false)),
+      // (started back on the note the app was left at: its list and the note over the folders)
+      onGenerateInitialRoutes: (nav, _) {
+        final resume = s.resume;
+        s.resume = false;
+        return [
+          CupertinoPageRoute(builder: (_) => _folders(sidebar: false)),
+          if (resume) CupertinoPageRoute(builder: (_) => _phoneList()),
+          if (resume) CupertinoPageRoute(builder: (_) => _phoneEditor()),
+        ];
+      },
     ),
   );
 
