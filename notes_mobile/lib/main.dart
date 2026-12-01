@@ -17,6 +17,7 @@ import 'state.dart';
 import 'sync.dart';
 import 'test_snap.dart';
 import 'theme.dart';
+import 'user_theme.dart';
 
 final appShot = GlobalKey();
 
@@ -44,6 +45,9 @@ Future<void> main() async {
   final engine = Engine();
   final state = AppState(engine, home);
   state.settings.load(home);
+  // custom themes: the examples put in the themes folder once, and the one chosen last
+  await UserTheme.installExamples('$home/themes');
+  if (state.settings.customTheme.isNotEmpty) UserTheme.active = UserTheme.load(state.settings.customTheme);
   await _open(engine, state, dir);
   // sample notes for test builds (NOTES_DEMO=1, or a `demo` file in the app's external folder)
   var demo = Platform.environment['NOTES_DEMO'] == '1';

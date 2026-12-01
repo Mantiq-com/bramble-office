@@ -296,9 +296,18 @@ pub fn html() -> Option<String> {
         return std::fs::read_to_string(p).ok();
     }
     if HOSTED.load(std::sync::atomic::Ordering::Relaxed) {
-        return None;
+        return HOSTED_HTML.lock().unwrap_or_else(|e| e.into_inner()).clone();
     }
     system::html()
+}
+
+static HOSTED_HTML: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// The HTML a front end that owns the clipboard (`set_hosted`) read from it for the paste
+/// arriving now (Android's clipboard: a page or a document copied with its formatting), until
+/// it is set back to None after that paste.
+pub fn set_hosted_html(html: Option<String>) {
+    *HOSTED_HTML.lock().unwrap_or_else(|e| e.into_inner()) = html.filter(|h| !h.trim().is_empty());
 }
 
 /// Puts rich text on the clipboard: HTML, with its plain text for apps that take only text.
@@ -329,9 +338,10 @@ pub fn hosted() -> bool {
 /// its RTF, read as paragraphs with their emphasis, headings and lists (`richtext::for_paste`:
 /// the other app's fonts, sizes and colours stay behind).  None when the clipboard holds only
 /// plain text, when its rich text says nothing more than the plain text does, when it isn't
-/// this paste's text (the front end's own clipboard) or after `match_style_next`.
+/// this paste's text or after `match_style_next`.  Under a front end (`set_hosted`): the HTML
+/// it handed in with this paste (`set_hosted_html`), if any.
 pub fn rich(plain: &str) -> Option<Vec<kn_model::richtext::InPara>> {
-    if take_match_style() || hosted() || plain.trim().is_empty() {
+    if take_match_style() || plain.trim().is_empty() {
         return None;
     }
     rich_from(html().as_deref(), rtf, plain)
@@ -349,7 +359,27 @@ pub fn rich_from(html: Option<&str>, rtf: impl FnOnce() -> Option<String>, plain
     // has its numbers too, a table's its tabs)
     let letters = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
     let head: String = letters(&richtext::plain_text(&paras)).chars().take(24).collect();
-    (!head.is_empty() && letters(plain).contains(&head)).then_some(paras)
+    // (a numbered list's numbers start its plain lines, "1. one", where the rich text has none)
+    let unnumbered: String = plain.lines().map(|l| strip_list_marker(l)).collect::<Vec<_>>().join("\n");
+    (!head.is_empty() && (letters(plain).contains(&head) || letters(&unnumbered).contains(&head))).then_some(paras)
+}
+
+/// A plain line without its list marker: "1. ", "12) ", "a. ", "iv) ", "• ", "- ", "* ".
+fn strip_list_marker(line: &str) -> &str {
+    let t = line.trim_start();
+    for b in ["• ", "◦ ", "▪ ", "- ", "* ", "– "] {
+        if let Some(rest) = t.strip_prefix(b) {
+            return rest;
+        }
+    }
+    let n = t.chars().take_while(|c| c.is_ascii_alphanumeric()).count();
+    if (1..=4).contains(&n) {
+        let rest = &t[n..];
+        if let Some(r) = rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") ")).or_else(|| rest.strip_prefix(".\t")).or_else(|| rest.strip_prefix(")\t")) {
+            return r;
+        }
+    }
+    line
 }
 
 #[cfg(test)]
@@ -365,9 +395,28 @@ mod tests {
         // nothing more than the text, another text's formatting, no HTML but RTF
         assert!(rich_from(Some("<p>Plain and bold</p>"), || None, "Plain and bold").is_none());
         assert!(rich_from(Some(html), || None, "something else copied since").is_none());
+        // LibreOffice's plain text of a numbered list carries its numbers
+        let ol = "<ol><li>one</li><li><b>two</b></li><li>three</li></ol>";
+        assert!(rich_from(Some(ol), || None, "1. one\n2. two\n3. three").is_some());
+        assert_eq!(strip_list_marker("12) twelve"), "twelve");
+        assert_eq!(strip_list_marker("Hello. world"), "Hello. world");
         let rtf = rich_from(None, || Some(r"{\rtf1 Plain and {\b bold}\par}".to_string()), "Plain and bold").expect("from RTF");
         assert!(rtf[0].runs[1].1.bold);
         assert!(rich_from(None, || None, "Plain").is_none());
+    }
+
+    /// A front end that owns the clipboard (the Android apps) hands in its HTML with a paste.
+    #[test]
+    fn rich_text_from_a_front_end() {
+        set_hosted(true);
+        let none = rich("Plain and bold");
+        set_hosted_html(Some("<p>Plain and <b>bold</b></p>".into()));
+        let got = rich("Plain and bold");
+        set_hosted_html(None);
+        let after = rich("Plain and bold");
+        set_hosted(false);
+        assert!(none.is_none() && after.is_none(), "only with the HTML handed in");
+        assert!(got.expect("formatted")[0].runs[1].1.bold);
     }
 
     #[test]

@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 
 import 'ui/look.dart';
+import 'user_theme.dart';
 
 /// The desktop's colour themes (kn-ui COLOR_THEMES, shared by the suite): id, name, main colour,
 /// accent. "Default" is Notes' yellow; another theme's main colour tints the app.
@@ -31,11 +32,14 @@ class Palette {
   static String colorTheme = 'default';
   static bool glassOn = true;
 
+  /// A custom theme's colour for `key`, else Notes' own.
+  Color _u(String key, Color base) => UserTheme.active?.color(key, light) ?? base;
+
   static const lightPalette = Palette._(true);
   static const darkPalette = Palette._(false);
 
   /// Grouped lists' backdrop (Folders, the notes list) and their cards.
-  Color get grouped => light ? const Color(0xFFF2F2F7) : const Color(0xFF000000);
+  Color get grouped => _u('canvas-bg', light ? const Color(0xFFF2F2F7) : const Color(0xFF000000));
   Color get card => light ? const Color(0xFFFFFFFF) : const Color(0xFF1C1C1E);
   Color get cardPressed => light ? const Color(0xFFD1D1D6) : const Color(0xFF3A3A3C);
 
@@ -43,18 +47,20 @@ class Palette {
   Color get page => light ? const Color(0xFFFFFFFF) : const Color(0xFF000000);
 
   /// The sidebar on iPad.
-  Color get sidebar => light ? const Color(0xFFF2F2F7) : const Color(0xFF000000);
+  Color get sidebar => _u('sidebar-bg', light ? const Color(0xFFF2F2F7) : const Color(0xFF000000));
 
-  Color get label => light ? const Color(0xFF000000) : const Color(0xFFFFFFFF);
-  Color get secondary => light ? const Color(0x993C3C43) : const Color(0x99EBEBF5);
+  Color get label => _u('text', light ? const Color(0xFF000000) : const Color(0xFFFFFFFF));
+  Color get secondary => _u('text-dim', light ? const Color(0x993C3C43) : const Color(0x99EBEBF5));
   Color get tertiary => light ? const Color(0x4D3C3C43) : const Color(0x4DEBEBF5);
-  Color get separator => light ? const Color(0x4A3C3C43) : const Color(0x99545458);
+  Color get separator => _u('separator', light ? const Color(0x4A3C3C43) : const Color(0x99545458));
   Color get fill => light ? const Color(0x1F787880) : const Color(0x3D787880);
   Color get searchFill => light ? const Color(0x1F767680) : const Color(0x3D767680);
 
   /// Notes' tint (or the colour theme's, lifted on dark backgrounds when it's too deep to show,
   /// as the desktop does).
   Color get accent {
+    final u = UserTheme.active?.color('accent', light);
+    if (u != null) return u;
     final t = colorThemes.where((t) => t.$1 == colorTheme && t.$1 != 'default').firstOrNull;
     if (t == null) return light ? const Color(0xFFE5A800) : const Color(0xFFFFCC00);
     final c = Color(0xFF000000 | t.$3);
@@ -78,7 +84,7 @@ class Palette {
   Color get glassShadow => light ? const Color(0x1F000000) : const Color(0x66000000);
 
   /// Sheets and menus.
-  Color get sheet => light ? const Color(0xFFF2F2F7) : const Color(0xFF1C1C1E);
+  Color get sheet => _u('panel-bg', light ? const Color(0xFFF2F2F7) : const Color(0xFF1C1C1E));
   Color get sheetCard => light ? const Color(0xFFFFFFFF) : const Color(0xFF2C2C2E);
 
   /// Notes' highlight colours 1…5 (purple, pink, orange, mint, blue): the text, and the wash behind it.

@@ -887,6 +887,54 @@ class NoteController extends TextEditingController {
   /// The checklist button: the paragraphs become a checklist (or stop being one).
   void checklist() => paragraphStyle('check');
 
+  /// Paste of text copied with its formatting in another app ([paras]: nt-ffi's `paste_html`,
+  /// body paragraphs): its text goes in as a paste, then its bold, italic, links… and its
+  /// headings and lists (the first line's only when it lands at a paragraph's start, and when
+  /// it is more than body text), undone as one step.
+  void pasteRich(List paras) {
+    final ps = [for (final p in paras) (p as Map).cast<String, dynamic>()];
+    if (ps.isEmpty) return;
+    final spans = [
+      for (final p in ps)
+        [
+          for (final sp in (p['sp'] as List? ?? const []))
+            if ((sp as Map)['tk'] == null) sp.cast<String, dynamic>(),
+        ],
+    ];
+    String clean(Map<String, dynamic> sp) => (sp['t'] as String? ?? '').replaceAll(obj, '').replaceAll('\n', ' ');
+    final lines = [for (final l in spans) l.map(clean).join()];
+    final ins = lines.join('\n');
+    if (ins.isEmpty) return;
+    final s = selection.isValid ? selection : TextSelection.collapsed(offset: text.length);
+    final k0 = paraAt(s.start);
+    final whole = s.start <= contentStart(k0);
+    typing = null;
+    value = TextEditingValue(text: text.replaceRange(s.start, s.end, ins), selection: TextSelection.collapsed(offset: s.start + ins.length));
+    if (_paras.length < k0 + lines.length) return;
+    // the characters' styles, line by line (a paragraph after the first may have got a lead)
+    for (var i = 0; i < lines.length; i++) {
+      var o = i == 0 ? s.start : contentStart(k0 + i);
+      for (final sp in spans[i]) {
+        final n = clean(sp).length;
+        final cs = CStyle.fromJson(sp);
+        for (var j = o; j < o + n && j < _styles.length; j++) {
+          _styles[j] = cs;
+        }
+        o += n;
+      }
+    }
+    // the paragraphs' styles
+    for (var i = 0; i < lines.length; i++) {
+      final p = PStyle.fromJson(ps[i]);
+      if (i == 0 && (!whole || p.st == 'body')) continue;
+      _paras[k0 + i]
+        ..st = p.st
+        ..ind = p.ind
+        ..ck = false;
+    }
+    _changed();
+  }
+
   /// Inserts a token at the caret: a block attachment gets a line of its own.
   void insertToken(Map<String, dynamic> tk, {bool block = true}) {
     _snapshot('edit');

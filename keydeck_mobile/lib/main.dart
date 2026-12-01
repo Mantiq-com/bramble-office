@@ -595,7 +595,9 @@ class _DocScreenState extends State<DocScreen> {
         return _askUnsaved();
       case 'Paste' || 'Paste and Match Style':
         final c = await Clipboard.getData(Clipboard.kTextPlain);
-        e.paste(c?.text ?? '');
+        // (Paste: with its formatting; Paste and Match Style: the text alone)
+        final html = cmd == 'Paste' ? await clipboardHtml() : null;
+        e.paste(c?.text ?? '', html: html);
         return _refreshAll();
       case 'Zoom In' || 'Zoom > Zoom In':
         doc?.setZoom(doc.zoom * 1.25);

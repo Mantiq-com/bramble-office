@@ -188,6 +188,9 @@ fn call(m: &str, a: &Value) -> R {
     if m.starts_with("sync_") {
         return sync_call(m, a);
     }
+    if m == "paste_html" {
+        return Ok(json!({ "paras": paste_html(s(a, "html"), s(a, "text")).map(|ps| ps.iter().map(para_json).collect::<Vec<_>>()) }));
+    }
     let mut g = S.lock().unwrap_or_else(|e| e.into_inner());
     let ses = g.as_mut().ok_or("no library open")?;
     let st = &mut ses.st;
@@ -521,6 +524,51 @@ const INKS: [(InkKind, &str); 8] = [
     (InkKind::Crayon, "crayon"),
     (InkKind::Reed, "reed"),
 ];
+
+/// Rich text pasted from another app (Android's clipboard: its HTML beside the plain `text`) as
+/// body paragraphs: bold, italic, underline, strikethrough, super- / subscript, links, headings
+/// and bulleted or numbered lists with their levels, read as the suite's desktop apps read the
+/// clipboard (kn_model::richtext, `kn_ui::clipboard::rich`): the other app's fonts, sizes and
+/// colours stay behind.  None when it says nothing more than the text does or isn't this text.
+fn paste_html(html: &str, text: &str) -> Option<Vec<Paragraph>> {
+    use kn_model::richtext;
+    let paras = richtext::for_paste(richtext::from_html(html));
+    if text.trim().is_empty() || !richtext::has_formatting(&paras) {
+        return None;
+    }
+    // the same text as the plain one: its first letters are in it
+    let letters = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let head: String = letters(&richtext::plain_text(&paras)).chars().take(24).collect();
+    if head.is_empty() || !letters(text).contains(&head) {
+        return None;
+    }
+    let mut out = Vec::new();
+    for p in &paras {
+        let (style, indent) = match (p.list, p.style.as_str()) {
+            (Some((true, l)), _) => (ParaStyle::Numbered, l),
+            (Some((false, l)), _) => (ParaStyle::Bulleted, l),
+            (None, "Heading") => (ParaStyle::Heading, 0),
+            (None, "Heading 2" | "Heading 3") => (ParaStyle::Subheading, 0),
+            _ => (ParaStyle::Body, 0),
+        };
+        let para = || Paragraph { style, indent: indent.min(8) as u8, ..Default::default() };
+        let mut cur = para();
+        for (t, f) in &p.runs {
+            // (a line break in a paragraph: a paragraph of its own, as Notes has no other)
+            for (i, piece) in t.replace("\r\n", "\n").replace('\r', "\n").split('\n').enumerate() {
+                if i > 0 {
+                    out.push(std::mem::replace(&mut cur, para()));
+                }
+                if !piece.is_empty() {
+                    let sp = Span { bold: f.bold, italic: f.italic, underline: f.underline, strike: f.strike, script: f.script, link: f.link.clone(), ..Span::plain(piece) };
+                    cur.spans.push(sp);
+                }
+            }
+        }
+        out.push(cur);
+    }
+    Some(out)
+}
 
 fn span_json(sp: &Span) -> Value {
     let mut o = Map::new();
@@ -863,6 +911,22 @@ mod tests {
         let v = serde_json::from_str(&unsafe { CStr::from_ptr(p) }.to_string_lossy()).unwrap();
         nt_free_str(p);
         v
+    }
+
+    /// A page or a document copied with its formatting, pasted (Android's clipboard HTML).
+    #[test]
+    fn rich_paste_from_html() {
+        let html = "<h1>Plan</h1><p>Plain and <b>bold</b> <a href=\"https://x.org\">link</a></p><ol><li>one</li><li>two<ul><li>deep</li></ul></li></ol>";
+        let r = call_s("paste_html", json!({ "html": html, "text": "Plan\nPlain and bold link\none\ntwo\ndeep" }));
+        let p = r["paras"].as_array().expect("formatted");
+        assert_eq!(p[0]["st"], "heading");
+        assert_eq!(p[1]["sp"][1], json!({ "t": "bold", "b": true }));
+        assert_eq!(p[1]["sp"][3]["ln"], "https://x.org");
+        assert_eq!((p[2]["st"].as_str(), p[3]["st"].as_str()), (Some("number"), Some("number")));
+        assert_eq!((p[4]["st"].as_str(), p[4]["ind"].as_u64()), (Some("bullet"), Some(1)));
+        // nothing more than the text, or another text's formatting: the text alone
+        assert!(call_s("paste_html", json!({ "html": "<p>Just text</p>", "text": "Just text" }))["paras"].is_null());
+        assert!(call_s("paste_html", json!({ "html": html, "text": "copied since" }))["paras"].is_null());
     }
 
     #[test]

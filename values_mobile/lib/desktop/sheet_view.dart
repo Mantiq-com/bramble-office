@@ -989,9 +989,11 @@ class SheetViewState extends State<SheetView> with TickerProviderStateMixin {
           };
     if (n == null) return KeyEventResult.ignored;
     if (n == 'V') {
-      Clipboard.getData(Clipboard.kTextPlain).then((c) {
+      Clipboard.getData(Clipboard.kTextPlain).then((c) async {
+        // (Shift: Paste and Match Style, the text alone)
+        final html = shift ? null : await clipboardHtml();
         if (c?.text != null) {
-          e.paste(c!.text!);
+          e.paste(c!.text!, html: html);
           refresh();
         }
       });

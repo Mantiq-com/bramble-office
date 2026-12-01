@@ -15,6 +15,12 @@ class MainActivity : FlutterActivity() {
     // picture on a Flutter texture; id -> (player, texture)
     private val players = HashMap<Long, Pair<android.media.MediaPlayer, TextureRegistry.SurfaceTextureEntry?>>()
 
+    /** The clipboard's rich text (a page or a document copied with its formatting) as HTML, for Paste. */
+    private fun clipHtml(): String? {
+        val clip = (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).primaryClip ?: return null
+        return (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).htmlText }
+    }
+
     // web pages the app opens (Support Development…): the system's browser
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -27,6 +33,8 @@ class MainActivity : FlutterActivity() {
                 } catch (e: Exception) {
                     result.success(false)
                 }
+            } else if (call.method == "clipHtml") {
+                result.success(clipHtml())
             } else {
                 result.notImplemented()
             }

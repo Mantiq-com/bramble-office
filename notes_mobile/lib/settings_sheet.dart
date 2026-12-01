@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'model.dart';
 import 'state.dart';
 import 'theme.dart';
+import 'user_theme.dart';
 import 'lock.dart';
 import 'sync.dart';
 import 'ui/sheet.dart';
@@ -97,6 +98,33 @@ class _SettingsState extends State<_Settings> {
       _libraryDone = 'Import failed: $e';
     }
     if (mounted) setState(() => _library = null);
+  }
+
+  String get _themesDir => '${widget.state.home}/themes';
+  String? _themeNote;
+
+  void _pickTheme(String path) {
+    final t = path.isEmpty ? null : UserTheme.load(path);
+    if (path.isNotEmpty && t == null) return setState(() => _themeNote = "Couldn't read that theme.");
+    UserTheme.active = t;
+    _themeNote = null;
+    _set(() => st.customTheme = path);
+  }
+
+  /// Import Theme…: a .css theme copied into the themes folder and used.
+  Future<void> _importTheme() async {
+    final src = (await FilePicker.pickFile(dialogTitle: 'A theme (.css)'))?.path;
+    if (src == null) return;
+    try {
+      final text = File(src).readAsStringSync();
+      final stem = src.split('/').last.replaceAll(RegExp(r'\.[^.]*$'), '');
+      Directory(_themesDir).createSync(recursive: true);
+      final to = '$_themesDir/$stem.css';
+      File(to).writeAsStringSync(text);
+      _pickTheme(to);
+    } catch (e) {
+      setState(() => _themeNote = "Couldn't import it: $e");
+    }
   }
 
   void _set(VoidCallback f) {
@@ -234,6 +262,16 @@ class _SettingsState extends State<_Settings> {
                 ],
               ),
             ),
+          ],
+        ),
+        // a custom theme file (the desktop's Settings > Theme): None, the themes folder's
+        Card2(
+          header: 'Theme',
+          footer: _themeNote ?? 'Theme files are shared with Bramble Office on the desktop. Import one to add it here.',
+          children: [
+            CardRow(label: 'None', checked: st.customTheme.isEmpty, onTap: () => _pickTheme('')),
+            for (final (name, path) in UserTheme.list(_themesDir)) CardRow(label: name, checked: st.customTheme == path, onTap: () => _pickTheme(path)),
+            CardRow(label: 'Import Theme…', onTap: _importTheme),
           ],
         ),
         Card2(

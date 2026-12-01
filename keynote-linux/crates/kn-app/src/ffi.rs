@@ -1250,6 +1250,16 @@ pub extern "C" fn kd_paste(text: *const c_char) {
     })
 }
 
+/// Pasted text with the HTML the system clipboard holds beside it (a page or a document copied
+/// with its formatting: Android's ClipboardManager), as Edit > Paste: its bold, italic, lists…
+/// come along, as on the desktop.  An empty `html` pastes the text alone.
+#[unsafe(no_mangle)]
+pub extern "C" fn kd_paste_html(text: *const c_char, html: *const c_char) {
+    kn_ui::clipboard::set_hosted_html(Some(arg(html)));
+    kd_paste(text);
+    kn_ui::clipboard::set_hosted_html(None);
+}
+
 /// Text the last commands copied (Copy, Cut), once; null if none.
 #[unsafe(no_mangle)]
 pub extern "C" fn kd_copied() -> *mut c_char {
@@ -1444,6 +1454,8 @@ pub extern "C" fn kd_chrome() -> *mut c_char {
             "translucent": a.settings.translucent_panes,
             "classic": a.settings.classic_look,
             "toolbarBackground": a.settings.toolbar_background,
+            // a custom theme's icons, toolbar buttons and page edge (Android draws its own)
+            "theme": kn_ui::usertheme::front_end(),
             "uiScale": a.settings.ui_scale,
             "uiLayout": a.settings.ui_layout,
             "android": cfg!(target_os = "android"),

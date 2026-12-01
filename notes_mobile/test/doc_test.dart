@@ -190,4 +190,24 @@ void main() {
     c.undo();
     expect(texts(c), ['Apples', 'apples and APPLES']);
   });
+  test('a paste with its formatting: bold, links, headings and lists, one undo', () {
+    final c = make([
+      {'st': 'title', 'sp': [{'t': 'Notes'}]},
+      {'st': 'body', 'sp': [{'t': 'Before after'}]},
+    ]);
+    caretAt(c, c.text.indexOf('after'));
+    c.pasteRich([
+      {'st': 'body', 'sp': [{'t': 'Plain '}, {'t': 'bold', 'b': true}]},
+      {'st': 'heading', 'sp': [{'t': 'Plan'}]},
+      {'st': 'bullet', 'ind': 1, 'sp': [{'t': 'one '}, {'t': 'link', 'ln': 'https://x.org'}]},
+    ]);
+    expect(texts(c), ['Notes', 'Before Plain bold', 'Plan', 'one linkafter']);
+    expect(styles(c), ['title', 'body', 'heading', 'bullet']);
+    expect(c.body()[1]['sp'], [{'t': 'Before Plain '}, {'t': 'bold', 'b': true}]);
+    expect(c.body()[3]['ind'], 1);
+    expect((c.body()[3]['sp'] as List)[1], {'t': 'link', 'ln': 'https://x.org'});
+    c.undo();
+    expect(texts(c), ['Notes', 'Before after']);
+    expect(styles(c), ['title', 'body']);
+  });
 }

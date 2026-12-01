@@ -598,7 +598,9 @@ class _SheetScreenState extends State<SheetScreen> {
         return _print(false);
       case 'Paste' || 'Paste and Match Style':
         final c = await Clipboard.getData(Clipboard.kTextPlain);
-        if (c?.text != null) e.paste(c!.text!);
+        // (Paste: with its formatting; Paste and Match Style: the text alone)
+        final html = cmd == 'Paste' ? await clipboardHtml() : null;
+        if (c?.text != null) e.paste(c!.text!, html: html);
         return _refreshAll();
       case 'Zoom > Zoom In':
         if (sv != null) sv.setZoom(_nextZoom(sv.zoom, 1));

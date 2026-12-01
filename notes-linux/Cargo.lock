@@ -2589,6 +2589,7 @@ dependencies = [
 name = "nt-ffi"
 version = "0.6.0"
 dependencies = [
+ "kn-model",
  "nt-core",
  "serde_json",
 ]

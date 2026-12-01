@@ -645,6 +645,16 @@ class _SettingsBodyState extends State<_SettingsBody> {
               onPick: (v) => widget.set('toolbar_background', v),
             ),
           ),
+          if ((w['custom_themes'] as List?)?.isNotEmpty ?? false)
+            (
+              'Theme:',
+              DCombo<String>(
+                width: 180,
+                text: [for (final x in w['custom_themes'] as List) if (x[0] == w['custom_theme']) x[1] as String].firstOrNull ?? 'None',
+                items: () => [for (final x in w['custom_themes'] as List) DChoice(x[1] as String, x[0] as String, on: x[0] == w['custom_theme'])],
+                onPick: (v) => widget.set('custom_theme', v),
+              ),
+            ),
           (
             'Scaling:',
             DCombo<int>(

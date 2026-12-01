@@ -556,6 +556,57 @@ fn clear() {
     }
 }
 
+/// For a front end's own Theme picker (Android's settings): the choices as [path, name], None
+/// first (path ""), and the path in use ("" for none).
+pub fn picker() -> (Vec<(String, String)>, String) {
+    let mut v = vec![(String::new(), "None".to_string())];
+    v.extend(list().into_iter().map(|(n, p)| (p.to_string_lossy().into_owned(), n)));
+    let current = ACTIVE.read().ok().and_then(|a| a.as_ref().map(|p| p.path.to_string_lossy().into_owned())).unwrap_or_default();
+    (v, current)
+}
+
+/// What a front end drawing its own toolbar and page (Android's Flutter apps) needs of the theme
+/// beyond the palette: the icons' colour (null: the app's own), the toolbar buttons' own look when the theme restyles
+/// them (as capsule::shapes: fill, outline, its width, corner radius for a 40 pt button, or
+/// null), a switched-on button's and a hovered one's wash, and the page's edge (border, shadow,
+/// none or "" for the app's own) with the border's colour. Colours as 0xAARRGGBB.
+pub fn front_end() -> serde_json::Value {
+    let c = |c: Color32| {
+        let [r, g, b, a] = c.to_srgba_unmultiplied();
+        (u32::from(a) << 24) | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
+    };
+    let light = crate::theme::is_light();
+    let buttons = crate::capsule::custom().then(|| {
+        serde_json::json!({
+            "fill": c(color("toolbar-button-bg", if light { crate::theme::tint(Color32::from_gray(247)) } else { crate::theme::gray(0x36) })),
+            "line": c(color("toolbar-button-border", if light { crate::theme::tint(Color32::from_gray(0xd2)) } else { Color32::from_white_alpha(34) })),
+            "width": number("border-width", 1.0),
+            "radius": button_radius(40.0),
+        })
+    });
+    serde_json::json!({
+        "icon": if has("icon-color") { Some(c(crate::theme::ICON())) } else { None },
+        "buttons": buttons,
+        "selected": if has("control-selected-bg") { Some(c(color("control-selected-bg", Color32::TRANSPARENT))) } else { None },
+        "hover": if has("control-hover-bg") { Some(c(color("control-hover-bg", Color32::TRANSPARENT))) } else { None },
+        "pageEdge": word("page-edge").unwrap_or_default(),
+        "pageBorder": c(color("page-border", if light { Color32::from_gray(0xc8) } else { Color32::from_gray(0x50) })),
+        "borderWidth": number("border-width", 1.0),
+    })
+}
+
+/// The picker's choice for `app`: a theme file's path, or "" for none. True when it changed.
+pub fn pick(app: &str, path: &str) -> bool {
+    let r = if path.is_empty() { select(app, None) } else { select(app, Some(Path::new(path))) };
+    match r {
+        Ok(()) => true,
+        Err(e) => {
+            set_note(format!("Couldn't use it: {e}"));
+            false
+        }
+    }
+}
+
 /// Copies a theme file into the themes folder and returns where it went (a theme of the same
 /// file name is replaced).
 pub fn import(src: &Path) -> Result<PathBuf, String> {

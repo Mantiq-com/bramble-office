@@ -73,9 +73,16 @@ class MainActivity : FlutterActivity() {
                 } catch (e: Exception) {
                     result.success(false)
                 }
+                // Paste: the clipboard's rich text (a page or a document copied with its formatting) as HTML
+                "clipHtml" -> result.success(clipHtml())
                 else -> result.notImplemented()
             }
         }
+    }
+
+    private fun clipHtml(): String? {
+        val clip = (getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).primaryClip ?: return null
+        return (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).htmlText }
     }
 
     override fun onDestroy() {

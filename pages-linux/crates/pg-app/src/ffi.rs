@@ -550,6 +550,16 @@ pub extern "C" fn lt_paste(text: *const c_char) {
     with(|h| keyboard(h, vec![Event::Paste(t)], false))
 }
 
+/// Pasted text with the HTML the system clipboard holds beside it (a page or a document copied
+/// with its formatting: Android's ClipboardManager), as Edit > Paste: its bold, italic, lists…
+/// come along, as on the desktop.  An empty `html` pastes the text alone.
+#[unsafe(no_mangle)]
+pub extern "C" fn lt_paste_html(text: *const c_char, html: *const c_char) {
+    kn_ui::clipboard::set_hosted_html(Some(arg(html)));
+    lt_paste(text);
+    kn_ui::clipboard::set_hosted_html(None);
+}
+
 /// Text the last commands copied (Copy, Cut), once; null if none.
 #[unsafe(no_mangle)]
 pub extern "C" fn lt_copied() -> *mut c_char {
@@ -701,6 +711,8 @@ pub extern "C" fn lt_chrome() -> *mut c_char {
             "translucent": a.look.translucent_panes,
             "classic": a.look.classic_look,
             "toolbarBackground": a.look.toolbar_background.key(),
+            // a custom theme's icons, toolbar buttons and page edge (Android draws its own)
+            "theme": kn_ui::usertheme::front_end(),
             "uiScale": a.settings.ui_scale,
             "uiLayout": a.settings.ui_layout,
             "android": cfg!(target_os = "android"),

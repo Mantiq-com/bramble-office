@@ -437,6 +437,9 @@ fn settings_state(app: &App) -> Value {
         "title": "Settings",
         "android": cfg!(target_os = "android"),
         "windows": cfg!(target_os = "windows"),
+        // Theme: a custom theme file (None, then the themes folder's), as desktop's picker
+        "custom_themes": kn_ui::usertheme::picker().0.into_iter().map(|(p, n)| json!([p, n])).collect::<Vec<_>>(),
+        "custom_theme": kn_ui::usertheme::picker().1,
         "themes": themes,
         "themeName": theme_name,
         "backgrounds": kn_ui::glass::ToolbarBackground::ALL.iter().map(|(b, n)| json!([b.key(), n])).collect::<Vec<_>>(),
@@ -491,6 +494,12 @@ fn set_setting(app: &mut App, ctx: &egui::Context, field: &str, v: &Value) {
     let (l, s) = (&mut app.look, &mut app.settings);
     match field {
         "close" => app.show_settings = false,
+        "custom_theme" => {
+            if kn_ui::usertheme::pick("letters", &st) {
+                app.look.apply(ctx);
+            }
+            return;
+        }
         "dark" => l.dark = b,
         "color_theme" => l.color_theme = st,
         "liquid_glass" => l.liquid_glass = b,

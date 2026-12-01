@@ -450,7 +450,9 @@ class _DocScreenState extends State<DocScreen> {
         return _saveAs('rtf', export: true);
       case 'Paste' || 'Paste and Match Style':
         final c = await Clipboard.getData(Clipboard.kTextPlain);
-        if (c?.text != null) e.paste(c!.text!);
+        // (Paste: with its formatting; Paste and Match Style: the text alone)
+        final html = cmd == 'Paste' ? await clipboardHtml() : null;
+        if (c?.text != null) e.paste(c!.text!, html: html);
         return _refreshAll();
       case 'Zoom > Zoom In':
         if (doc != null) doc.setZoom(_nextZoom(doc.zoom, 1));

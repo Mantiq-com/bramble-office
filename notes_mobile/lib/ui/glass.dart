@@ -4,13 +4,19 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../theme.dart';
+import 'press.dart';
 
 class Glass extends StatelessWidget {
-  const Glass({super.key, required this.child, this.radius = 24, this.tint});
+  const Glass({super.key, required this.child, this.radius = 24, this.tint, this.pressable = false});
   final Widget child;
   final double radius;
+
+  /// A press on it plays Echoes' press (press.dart) while Glass is on: it grows a touch with
+  /// its symbols, and a light follows the finger and travels out as a wave when let go.
+  final bool pressable;
 
   /// A coloured glass (the accent behind Done) instead of the clear one.
   final Color? tint;
@@ -19,7 +25,7 @@ class Glass extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final r = BorderRadius.circular(radius);
-    return DecoratedBox(
+    final glass = DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: r,
         // (a short drop: a long one under a circle reads as an oval)
@@ -41,7 +47,81 @@ class Glass extends StatelessWidget {
             : ColoredBox(color: tint ?? p.glass, child: child),
       ),
     );
+    return pressable && Palette.glassOn ? _GlassPress(radius: radius, light: p.light, child: glass) : glass;
   }
+}
+
+/// Plays a press on a glass button or capsule (press.dart, as the desktop toolbars under Glass).
+class _GlassPress extends StatefulWidget {
+  const _GlassPress({required this.radius, required this.light, required this.child});
+  final double radius;
+  final bool light;
+  final Widget child;
+  @override
+  State<_GlassPress> createState() => _GlassPressState();
+}
+
+class _GlassPressState extends State<_GlassPress> with SingleTickerProviderStateMixin {
+  Press? _press;
+  late final Ticker _ticker = createTicker((_) => _tick());
+  double get _now => SchedulerBinding.instance.currentSystemFrameTimeStamp.inMicroseconds / 1e6;
+
+  void _tick() {
+    final p = _press;
+    if (p == null) return _ticker.stop();
+    final l = pressLook(p.down, p.up, _now);
+    if (p.up != null && l.light <= 0.002 && l.grow.abs() <= 1e-4) {
+      _press = null;
+      _ticker.stop();
+    }
+    setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    super.dispose();
+  }
+
+  void _up() => _press?.up ??= _now;
+
+  /// The glass's size, taken when it's pressed.
+  Size _size = const Size(48, 48);
+
+  @override
+  Widget build(BuildContext context) {
+    final p = _press;
+    final l = p == null ? null : pressLook(p.down, p.up, _now);
+    return Listener(
+      onPointerDown: (e) {
+        _size = context.size ?? _size;
+        _press = Press(0, e.localPosition, _now);
+        if (!_ticker.isActive) _ticker.start();
+      },
+      onPointerMove: (e) {
+        if (_press?.up == null) _press?.glow = e.localPosition;
+      },
+      onPointerUp: (_) => _up(),
+      onPointerCancel: (_) => _up(),
+      // grown a point each side, its symbols with it as one picture; the light over the glass
+      // (the same widgets pressed or not, so the button under it keeps its tap)
+      child: Transform.scale(
+        scale: p == null || l == null ? 1 : (_size.width + 2 * pressGrow(l.grow, 1 / MediaQuery.devicePixelRatioOf(context)).dx) / _size.width,
+        child: CustomPaint(foregroundPainter: p == null || l == null ? null : _PressLight(p.glow, l, widget.light), child: widget.child),
+      ),
+    );
+  }
+}
+
+class _PressLight extends CustomPainter {
+  _PressLight(this.at, this.l, this.light);
+  final Offset at;
+  final PressLook l;
+  final bool light;
+  @override
+  void paint(Canvas c, Size s) => paintPressLight(c, Offset.zero & s, at, l, lightAmp(s.width, light));
+  @override
+  bool shouldRepaint(_PressLight o) => true;
 }
 
 /// The rim: lit along the top edge, a hairline all round.
@@ -98,6 +178,7 @@ class GlassButton extends StatelessWidget {
       child: Glass(
         radius: size / 2,
         tint: tinted ? p.accent : null,
+        pressable: onTap != null,
         child: Pressable(
           onTap: onTap,
           child: SizedBox.square(
@@ -121,6 +202,7 @@ class GlassGroup extends StatelessWidget {
     final p = Palette.of(context);
     return Glass(
       radius: height / 2,
+      pressable: items.any((i) => i.onTap != null),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4),
         child: Row(

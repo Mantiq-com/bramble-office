@@ -7,10 +7,12 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import 'icons.dart';
 import 'glass.dart';
 import 'look.dart';
+import 'press.dart';
 
 const _space = 'Space', _flex = 'FlexibleSpace', _view = 'View', _zoom = 'Zoom';
 
@@ -56,7 +58,46 @@ class _Entry {
 
 double _textW(String s, TextStyle style) => (TextPainter(text: TextSpan(text: s, style: style), textDirection: TextDirection.ltr, maxLines: 1)..layout()).width;
 
-class _DesktopToolbarState extends State<DesktopToolbar> {
+class _DesktopToolbarState extends State<DesktopToolbar> with SingleTickerProviderStateMixin {
+  /// A press under Glass (press.dart): which capsule, the light's centre, when; played by the
+  /// ticker until it has settled. The capsules and the items that take a press, as last laid out.
+  Press? _press;
+  late final Ticker _ticker = createTicker((_) => _tick());
+  // (the last frame's time, so every frame of the press is placed where it's shown)
+  double get _now => SchedulerBinding.instance.currentSystemFrameTimeStamp.inMicroseconds / 1e6;
+  List<Rect> _caps = const [];
+  final _live = <Rect>[];
+  bool _glass = false;
+
+  void _tick() {
+    final p = _press;
+    if (p == null) return _ticker.stop();
+    final l = pressLook(p.down, p.up, _now);
+    if (p.up != null && l.light <= 0.002 && l.grow.abs() <= 1e-4) {
+      _press = null;
+      _ticker.stop();
+    }
+    setState(() {});
+  }
+
+  void _pressDown(Offset at) {
+    if (!_glass || widget.customizing || !_live.any((r) => r.contains(at))) return;
+    final i = _caps.indexWhere((c) => c.contains(at));
+    if (i < 0) return;
+    _press = Press(i, at, _now);
+    if (!_ticker.isActive) _ticker.start();
+  }
+
+  void _pressMove(Offset at) {
+    final p = _press;
+    if (p != null && p.up == null) p.glow = at;
+  }
+
+  void _pressUp() {
+    final p = _press;
+    if (p != null && p.up == null) p.up = _now;
+  }
+
   /// The item under a finger (drawn as the desktop's hover).
   String? _down;
 
@@ -92,6 +133,7 @@ class _DesktopToolbarState extends State<DesktopToolbar> {
   @override
   void dispose() {
     _edgeTimer?.cancel();
+    _ticker.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -178,6 +220,9 @@ class _DesktopToolbarState extends State<DesktopToolbar> {
 
     // lay out
     _rects.clear();
+    _live.clear();
+    _glass = look.glass && look.themeButtons == null;
+    final cells = <(int, int, Rect)>[];
     final cy = mode == 1 ? 20.0 : bar.height / 2;
     final capH = mode == 1 ? 36.0 : 40.0;
     var x = 0.0;
@@ -254,6 +299,8 @@ class _DesktopToolbarState extends State<DesktopToolbar> {
         if (i + 1 >= list.length || isSpace(list[i + 1].id)) closeCap();
         continue;
       }
+      if (e.id == _zoom || e.enabled) _live.add(r);
+      cells.add((kids.length, caps.length, r));
       kids.add(Positioned.fromRect(
         rect: r,
         child: _hit(e, r, e.id == _zoom || e.enabled, Tooltip(
@@ -270,6 +317,29 @@ class _DesktopToolbarState extends State<DesktopToolbar> {
       if (i + 1 >= list.length || isSpace(list[i + 1].id)) closeCap();
     }
     closeCap();
+    _caps = caps;
+    // a press under Glass: its capsule grown, what's in it scaled with it about its centre (as
+    // one picture, so the icons' thin lines grow evenly), its light over the glass
+    final p = _press;
+    final pl = p == null ? null : pressLook(p.down, p.up, _now);
+    Rect? grown;
+    if (p != null && pl != null && p.cap < caps.length && _glass) {
+      final c = caps[p.cap];
+      final g = pressGrow(pl.grow, 1 / MediaQuery.devicePixelRatioOf(context));
+      grown = Rect.fromLTRB(c.left - g.dx, c.top - g.dy, c.right + g.dx, c.bottom + g.dy);
+    }
+    // (every item sits in a Transform, the identity unless its capsule is pressed: the same
+    // widgets pressed or not, so the button keeps its tap)
+    for (final (k, cap, r) in cells) {
+      var m = Matrix4.identity();
+      if (grown != null && cap == p!.cap) {
+        final c = caps[cap];
+        final s = grown.width / c.width;
+        final o = c.center - r.topLeft;
+        m = Matrix4(s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1, 0, o.dx * (1 - s), o.dy * (1 - s), 0, 1);
+      }
+      kids[k] = Positioned.fromRect(rect: r, child: Transform(transform: m, child: (kids[k] as Positioned).child));
+    }
     if (overflow.isNotEmpty) {
       final r = Rect.fromCenter(center: Offset(bar.width - overflowW / 2, cy), width: 40, height: capH - 4);
       kids.add(Positioned.fromRect(
@@ -349,14 +419,22 @@ class _DesktopToolbarState extends State<DesktopToolbar> {
             }
           }
         }
-        return Stack(key: _barKey, clipBehavior: Clip.none, children: [
-          Positioned.fill(child: CustomPaint(painter: _CapsulesPainter(look, caps))),
+        final bar = Stack(key: _barKey, clipBehavior: Clip.none, children: [
+          Positioned.fill(child: CustomPaint(painter: _CapsulesPainter(look, caps, pressed: grown == null ? null : (p!.cap, grown, p.glow, pl!)))),
           ...kids,
           // where it would land; the default set: the whole bar ringed
           if (lineX != null) Positioned(left: lineX - 1.5, top: 0, bottom: 0, width: 3, child: ColoredBox(color: look.accent)),
           if (cand.isNotEmpty && cand.first?.defaults == true)
             Positioned.fill(child: IgnorePointer(child: DecoratedBox(decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), border: Border.all(color: look.accent, width: 2))))),
         ]);
+        // (raw pointer events: they watch the press without taking it from the buttons)
+        return Listener(
+          onPointerDown: (e) => _pressDown(e.localPosition),
+          onPointerMove: (e) => _pressMove(e.localPosition),
+          onPointerUp: (_) => _pressUp(),
+          onPointerCancel: (_) => _pressUp(),
+          child: bar,
+        );
       },
     );
     if (x <= bar.width + 0.5) return stack;
@@ -501,8 +579,9 @@ class _CellPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final on = e.pressed;
     final hover = down && e.enabled;
-    final bg = on ? look.gray(0x5a) : (hover ? look.gray(0x48) : null);
-    final col = e.enabled ? look.gray(0xee) : look.gray(0x70);
+    // (a custom theme's washes and icon colour, as toolbar.rs)
+    final bg = on ? (look.themeSelected ?? look.gray(0x5a)) : (hover ? (look.themeHover ?? look.gray(0x48)) : null);
+    final col = e.enabled ? (look.themeIcon ?? look.gray(0xee)) : look.gray(0x70);
     if (mode == 3) {
       if (bg != null) canvas.drawRRect(RRect.fromRectAndRadius(iconR.deflate(3), Radius.circular(iconR.height / 2)), Paint()..color = bg);
       _text(canvas, e.label, Look.font(13, col), iconR.center);
@@ -519,7 +598,7 @@ class _CellPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_CellPainter o) => o.e.j != e.j || o.down != down || o.iconR != iconR || o.look.text != look.text;
+  bool shouldRepaint(_CellPainter o) => o.e.j != e.j || o.down != down || o.iconR != iconR || o.look.text != look.text || o.look.themeIcon != look.themeIcon;
 }
 
 /// The Zoom item: "125% ⌄" in bold, centred together (toolbar.rs).
@@ -550,17 +629,34 @@ class _ZoomPainter extends CustomPainter {
 /// chrome.rs paint_capsules (no liquid glass): dark, a solid fill and a light rim brighter at
 /// the top and bottom; light, a white glass with a soft shadow and a faint edge.
 class _CapsulesPainter extends CustomPainter {
-  _CapsulesPainter(this.look, this.caps);
+  _CapsulesPainter(this.look, this.caps, {this.pressed});
   final Look look;
   final List<Rect> caps;
 
+  /// A press under Glass: the capsule's index, it grown, the light's centre, the press's look.
+  final (int, Rect, Offset, PressLook)? pressed;
+
   @override
   void paint(Canvas canvas, Size size) {
-    for (final c in caps) {
+    for (final (i, c0) in caps.indexed) {
+      final p = pressed != null && pressed!.$1 == i ? pressed : null;
+      final c = p?.$2 ?? c0;
       final r = c.height / 2;
-      if (look.glass) {
+      final tb = look.themeButtons;
+      if (tb != null) {
+        // a custom theme's buttons: its shape (pill, rounded, square), fill and outline
+        final rr = RRect.fromRectAndRadius(c, Radius.circular(tb.radius.clamp(0, r)));
+        canvas.drawRRect(rr, Paint()..color = tb.fill);
+        if (tb.width > 0) {
+          canvas.drawRRect(rr.deflate(tb.width / 2), Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = tb.width
+            ..color = tb.line);
+        }
+      } else if (look.glass) {
         // liquid glass, the document's blur showing through unless the band is solid
         paintGlass(canvas, c, r, look, seeThrough: !look.classic && look.toolbarBackground != 'solid');
+        if (p != null) paintPressLight(canvas, c, p.$3, p.$4, lightAmp(c.width, look.light));
       } else if (look.classic) {
         canvas.drawRRect(RRect.fromRectAndRadius(c, Radius.circular(r)), Paint()..color = look.gray(0x36));
       } else if (!look.light) {

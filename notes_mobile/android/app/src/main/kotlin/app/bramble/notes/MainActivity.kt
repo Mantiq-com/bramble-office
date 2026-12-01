@@ -247,6 +247,11 @@ class MainActivity : FlutterActivity() {
                         player = null
                         result.success(true)
                     }
+                    // Paste: the clipboard's rich text (a page or a document copied with its formatting) as HTML
+                    "clipHtml" -> {
+                        val clip = (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).primaryClip
+                        result.success(clip?.let { c -> (0 until c.itemCount).firstNotNullOfOrNull { c.getItemAt(it).htmlText } })
+                    }
                     else -> result.notImplemented()
                 }
             } catch (e: Exception) {
