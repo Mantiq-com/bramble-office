@@ -446,8 +446,37 @@ pub fn themes_dir() -> PathBuf {
     base.join("bramble-office").join("themes")
 }
 
-/// The themes in the folder: (name, path), by name.
+/// The example themes that come with the suite, one in each app's colour as iOS's: Letters'
+/// orange, Keydeck's blue, Values' green, Notes' yellow (file name, text).
+pub const EXAMPLES: [(&str, &str); 4] = [
+    ("iOS Orange.css", include_str!("../data/themes/ios-orange.css")),
+    ("iOS Blue.css", include_str!("../data/themes/ios-blue.css")),
+    ("iOS Green.css", include_str!("../data/themes/ios-green.css")),
+    ("iOS Yellow.css", include_str!("../data/themes/ios-yellow.css")),
+];
+
+/// Puts the example themes in the themes folder once (a theme deleted there stays deleted; one
+/// edited keeps the edits), so every app lists them to choose and to copy from.
+pub fn install_examples(dir: &Path) {
+    let mark = dir.join(".examples-v1");
+    if mark.exists() {
+        return;
+    }
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    for (file, text) in EXAMPLES {
+        let p = dir.join(file);
+        if !p.exists() {
+            let _ = std::fs::write(&p, text);
+        }
+    }
+    let _ = std::fs::write(mark, "The example themes were put here once; delete any you don't want.\n");
+}
+
+/// The themes in the folder: (name, path), by name (the examples put there first).
 pub fn list() -> Vec<(String, PathBuf)> {
+    install_examples(&themes_dir());
     let mut v: Vec<(String, PathBuf)> = std::fs::read_dir(themes_dir())
         .into_iter()
         .flatten()
@@ -745,6 +774,30 @@ mod tests {
     fn nothing_readable_is_an_error() {
         assert!(parse("--colour: red;", Path::new("t.css")).is_err());
         assert!(parse("", Path::new("t.css")).is_ok());
+    }
+
+    #[test]
+    fn every_example_reads_without_problems_in_its_own_colour() {
+        for ((file, text), accent) in EXAMPLES.iter().zip(["#ff9500", "#007aff", "#34c759", "#ffcc00"]) {
+            let (t, problems) = parse(text, Path::new(file)).unwrap();
+            assert!(problems.is_empty(), "{file}: {problems:?}");
+            assert_eq!(format!("{}.css", t.name()), *file);
+            assert_eq!(t.get("accent", true), Some(accent), "{file}");
+        }
+    }
+
+    #[test]
+    fn examples_go_in_once_and_a_deleted_one_stays_deleted() {
+        let dir = std::env::temp_dir().join(format!("bramble-examples-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        install_examples(&dir);
+        assert!(EXAMPLES.iter().all(|(f, _)| dir.join(f).exists()));
+        std::fs::remove_file(dir.join("iOS Blue.css")).unwrap();
+        std::fs::write(dir.join("iOS Green.css"), "--name: \"Mine\";").unwrap();
+        install_examples(&dir);
+        assert!(!dir.join("iOS Blue.css").exists());
+        assert_eq!(std::fs::read_to_string(dir.join("iOS Green.css")).unwrap(), "--name: \"Mine\";");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
