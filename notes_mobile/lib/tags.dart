@@ -2,7 +2,6 @@
 // from a long press (Delete leaves the tag's text in the notes, no longer a tag), and the
 // browser's Create Smart Folder from the tags chosen.
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
 
 import 'model.dart';
 import 'state.dart';
@@ -37,8 +36,9 @@ void tagMenu(BuildContext context, AppState s, String tag, Rect anchor) {
           'Delete Tag?',
           message: 'The tag will be removed from $n ${n == 1 ? 'note' : 'notes'}. Their text stays.',
           ok: 'Delete Tag',
-        ))
+        )) {
           return;
+        }
         s.call('delete_tag', {'name': tag});
         await s.reload();
         if (s.place is WithTag && (s.place as WithTag).chosen.contains(tag.toLowerCase())) s.choose(const WithTag(''));

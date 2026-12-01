@@ -190,7 +190,7 @@ class _DrawingPage extends StatefulWidget {
 }
 
 class _DrawingPageState extends State<_DrawingPage> {
-  late double _w = (widget.drawing?['w'] as num?)?.toDouble() ?? 750;
+  late final double _w = (widget.drawing?['w'] as num?)?.toDouble() ?? 750;
   late double _h = (widget.drawing?['h'] as num?)?.toDouble() ?? 560;
   late List<Map<String, dynamic>> _strokes = [for (final s in (widget.drawing?['strokes'] as List? ?? const [])) (s as Map).cast<String, dynamic>()];
   final _undo = <List<Map<String, dynamic>>>[], _redo = <List<Map<String, dynamic>>>[];

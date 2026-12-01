@@ -5,7 +5,6 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'model.dart';
@@ -112,9 +111,7 @@ class _SettingsState extends State<_Settings> {
     try {
       path = await FilePicker.getDirectoryPath(dialogTitle: 'The Mac\'s group.com.apple.notes folder');
     } catch (_) {}
-    if (path == null) {
-      path = (await FilePicker.pickFile(dialogTitle: 'NoteStore.sqlite'))?.path;
-    }
+    path ??= (await FilePicker.pickFile(dialogTitle: 'NoteStore.sqlite'))?.path;
     if (path == null) return;
     setState(() => _importing = true);
     try {
@@ -159,12 +156,12 @@ class _SettingsState extends State<_Settings> {
           ],
         ),
         Card2(
+          footer: 'Quick Notes open from Quick Settings (Quick Note) and from a long press on the Notes icon.',
           children: [
             CardRow(label: 'Auto Convert to Tag', trailing: sw(st.autoTag, (v) => st.autoTag = v)),
             CardRow(label: 'Save to Photos', trailing: sw(st.saveToPhotos, (v) => st.saveToPhotos = v)),
             CardRow(label: 'Always Resume to Last Quick Note', trailing: sw(st.resumeQuickNote, (v) => st.resumeQuickNote = v)),
           ],
-          footer: 'Quick Notes open from Quick Settings (Quick Note) and from a long press on the Notes icon.',
         ),
         Card2(
           header: 'Note backgrounds in dark mode',

@@ -259,8 +259,9 @@ class _DetentSheetState extends State<DetentSheet> with SingleTickerProviderStat
                       child: NotificationListener<ScrollNotification>(
                         // a list scrolled up while the sheet rests lower: the sheet rises first
                         onNotification: (n) {
-                          if (n is ScrollUpdateNotification && n.dragDetails != null && (n.scrollDelta ?? 0) > 0 && _h.value < _large - 1 && !_h.isAnimating)
+                          if (n is ScrollUpdateNotification && n.dragDetails != null && (n.scrollDelta ?? 0) > 0 && _h.value < _large - 1 && !_h.isAnimating) {
                             _animateTo(_large);
+                          }
                           return false;
                         },
                         child: Padding(

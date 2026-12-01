@@ -878,7 +878,7 @@ class NoteController extends TextEditingController {
     final sel = selection.isValid ? selection.baseOffset.clamp(0, t.length) : 0;
     _internal = true;
     super.value = TextEditingValue(
-      text: t.substring(0, a) + mid + '\n' + seg + t.substring(e2),
+      text: '${t.substring(0, a)}$mid\n$seg${t.substring(e2)}',
       selection: TextSelection.collapsed(offset: sel),
     );
     _internal = false;

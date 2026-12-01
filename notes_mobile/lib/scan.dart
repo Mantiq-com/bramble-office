@@ -59,8 +59,9 @@ class _ScannerState extends State<_Scanner> {
     if (test == null && Platform.isAndroid) {
       try {
         final ext = await getExternalStorageDirectory();
-        if (ext != null && File('${ext.path}/test-snapshots').existsSync() && File('${ext.path}/scan-test.jpg').existsSync())
+        if (ext != null && File('${ext.path}/test-snapshots').existsSync() && File('${ext.path}/scan-test.jpg').existsSync()) {
           test = '${ext.path}/scan-test.jpg';
+        }
       } catch (_) {}
     }
     String? path = _tested ? null : test;

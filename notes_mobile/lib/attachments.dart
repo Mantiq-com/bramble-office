@@ -152,7 +152,7 @@ Widget _attachment(BuildContext context, Palette p, Map<String, dynamic> a, doub
     case 'image' || 'scan' || 'pdf':
       final parts = (a['parts'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
       final pic = kind == 'scan' && parts.isNotEmpty ? _file(parts.first) : _file(a);
-      if (pic == null)
+      if (pic == null) {
         return _card(
           p,
           kind == 'pdf' ? CupertinoIcons.doc_text : CupertinoIcons.photo,
@@ -160,6 +160,7 @@ Widget _attachment(BuildContext context, Palette p, Map<String, dynamic> a, doub
           kind == 'pdf' ? ((a['pages'] as num? ?? 0) > 0 ? '${a['pages']} pages' : 'PDF Document') : '',
           width,
         );
+      }
       if (view == 1) return _card(p, CupertinoIcons.photo, name.isEmpty ? 'Image' : name, kind == 'pdf' ? 'PDF Document' : 'Image', width, picture: pic);
       final w = view == 2 ? width / 2 : width;
       final aw = (a['w'] as num?)?.toDouble() ?? 0, ah = (a['h'] as num?)?.toDouble() ?? 0;
