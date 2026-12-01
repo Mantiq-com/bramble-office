@@ -165,12 +165,14 @@ pub fn light_mesh(c: Rect, at: Pos2, light: f32, front: Option<f32>, amp: f32) -
     Shape::mesh(mesh)
 }
 
-/// The light's peak over a capsule `w` wide: strong in a narrow capsule, fainter spread over a
-/// wide one (Logic's: 16 % in the narrow capsules, barely there over the wide transport one).
-/// On the light glass white shows less, so it is laid on thicker.
+/// The light's peak over a capsule `w` wide, as Echoes' control bar: strong in a narrow capsule
+/// (16 %), barely there over a wide one (2 % from 230 pt). In light mode there is none (Logic
+/// shows none on its light capsules): only the growth.
 pub fn light_amp(w: f32, light_mode: bool) -> f32 {
-    let dark = 0.16 + (0.05 - 0.16) * ((w - 120.0) / 220.0).clamp(0.0, 1.0);
-    if light_mode { dark * 3.0 } else { dark }
+    if light_mode {
+        return 0.0;
+    }
+    0.16 + (0.02 - 0.16) * ((w - 120.0) / 110.0).clamp(0.0, 1.0)
 }
 
 /// The pressed capsule this frame: which of the capsules, the capsule grown, where its light
@@ -178,6 +180,8 @@ pub fn light_amp(w: f32, light_mode: bool) -> f32 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pressed {
     pub index: usize,
+    /// How much it has grown on each side (pt): `rect` is the capsule expanded by this.
+    pub grow: egui::Vec2,
     pub rect: Rect,
     pub glow: Pos2,
     pub look: PressLook,
@@ -191,7 +195,8 @@ pub fn pressed(p: Option<Press>, caps: &[Rect], now: f64, px: f32) -> Option<Pre
         return None;
     }
     let index = caps.iter().position(|c| c.contains(x.at))?;
-    Some(Pressed { index, rect: caps[index].expand2(press_grow(look.grow, px)), glow: x.glow, look })
+    let grow = press_grow(look.grow, px);
+    Some(Pressed { index, grow, rect: caps[index].expand2(grow), glow: x.glow, look })
 }
 
 /// Paints a toolbar's capsules into the placeholder shape `idx` (added before its buttons were
@@ -208,11 +213,16 @@ pub fn paint_capsules(ui: &egui::Ui, idx: egui::layers::ShapeIdx, caps: &[Rect],
         let c = caps[h.index];
         let s = h.rect.width() / c.width();
         let t = egui::emath::TSTransform::new(c.center().to_vec2() * (1.0 - s), s);
+        // (scaled as finished pictures, after tessellation, as Echoes' capsule layer: the icons'
+        // thin strokes grow as one picture instead of each line snapping to the pixel grid anew)
         ctx.graphics_mut(|g| {
             let list = g.entry(layer);
             let inside: Vec<usize> = list.all_entries().enumerate().skip(idx.0 + 1).filter(|(_, s)| c.contains(s.shape.visual_bounding_rect().center())).map(|(i, _)| i).collect();
             for i in inside {
-                list.mutate_shape(egui::layers::ShapeIdx(i), |s| s.shape.transform(t));
+                list.mutate_shape(egui::layers::ShapeIdx(i), |s| {
+                    s.clip_rect = t.mul_rect(s.clip_rect);
+                    s.transform_after_tessellation = t * s.transform_after_tessellation;
+                });
             }
         });
     }
@@ -351,7 +361,7 @@ mod tests {
         assert!(m.vertices.iter().all(|v| c.expand(0.01).contains(v.pos)));
         // nothing drawn once the light is out; fainter over a wide capsule, thicker on light glass
         assert_eq!(light_mesh(c, pos2(40.0, 18.0), 0.0, None, 0.16), egui::Shape::Noop);
-        assert!(light_amp(400.0, false) < light_amp(120.0, false));
-        assert!(light_amp(120.0, true) > light_amp(120.0, false));
+        assert!((light_amp(400.0, false) - 0.02).abs() < 1e-6 && light_amp(400.0, false) < light_amp(120.0, false));
+        assert_eq!(light_amp(120.0, true), 0.0);
     }
 }

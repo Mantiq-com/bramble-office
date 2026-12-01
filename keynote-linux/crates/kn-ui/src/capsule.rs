@@ -54,17 +54,19 @@ pub fn shapes_pressed(ctx: &egui::Context, caps: &[Rect], dark: &dyn Fn(Rect) ->
         for (i, c) in caps.iter().enumerate() {
             // (the pressed capsule: grown, off the pixel grid while it moves so it grows smoothly)
             let hit = press.filter(|p| p.index == i);
+            // (light: on the pixel grid, the pressed one grown from its snapped place so it neither
+            // jumps when the press begins nor when it ends)
+            let base = if light { snap_px(*c, px) } else { *c };
             let c = match hit {
-                Some(p) => p.rect,
-                None if light => snap_px(*c, px),
-                None => *c,
+                Some(p) => base.expand2(p.grow),
+                None => base,
             };
             let r = c.height() / 2.0;
             if light {
                 out.push(under_shadow(c, r));
             }
             out.extend(glass::shapes(ctx, c, r, true));
-            if let Some(p) = hit {
+            if let Some(p) = hit.filter(|_| !light) {
                 out.push(crate::press::light_mesh(c, p.glow, p.look.light, p.look.front, crate::press::light_amp(c.width(), light)));
             }
             if light {
