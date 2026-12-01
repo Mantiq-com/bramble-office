@@ -302,6 +302,15 @@ pub fn paste_cells(app: &mut App, text: &str) {
                 }
             }
         }
+        // paragraphs copied with their formatting: one a row, bold and italic kept
+        let rich = kn_ui::clipboard::rich(&text);
+        if let Some(paras) = rich.as_deref().and_then(|p| pg_core::kn_model::richpaste::for_cells(p, &text)) {
+            for (i, p) in paras.iter().enumerate() {
+                if r0 + (i as u32) < rows {
+                    d.format_cell(h, t, r0 + i as u32, c0, p);
+                }
+            }
+        }
         d.recalc_formulas(h, t);
     });
 }

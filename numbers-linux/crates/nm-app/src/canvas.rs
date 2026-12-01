@@ -2018,12 +2018,19 @@ pub(crate) fn paste(app: &mut App, text: &str) {
     }
     let (rmax, cmax) = cells.iter().fold((r0, c0), |a, x| (a.0.max(x.0), a.1.max(x.1)));
     let cells: Vec<(u32, u32, String)> = cells.into_iter().filter_map(|(r, c, v)| Some((app.mrow(sel.table, r)?, c, v))).collect();
+    // paragraphs copied with their formatting: one a row, bold and italic kept
+    let rich = kn_ui::clipboard::rich(text);
+    let paras = rich.as_deref().and_then(|p| nm_core::kn_model::richpaste::for_cells(p, text)).filter(|p| p.len() >= cells.len());
     let res = app.edit("Paste", |d, h| {
-        cells.iter().try_for_each(|(r, c, v)| {
+        cells.iter().enumerate().try_for_each(|(i, (r, c, v))| {
             if v.trim_start().starts_with('=') && v.trim().len() > 1 {
                 d.set_formula_text(h, sel.table, *r, *c, v)
             } else {
-                nm_core::typed::set_typed(d, h, sel.table, *r, *c, v)
+                let res = nm_core::typed::set_typed(d, h, sel.table, *r, *c, v);
+                if let Some(p) = paras.and_then(|p| p.get(i)) {
+                    d.format_cell(h, sel.table, *r, *c, p);
+                }
+                res
             }
         })
     });

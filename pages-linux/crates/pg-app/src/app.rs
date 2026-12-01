@@ -1470,6 +1470,11 @@ fn parse_script(s: &str) -> std::collections::VecDeque<Vec<egui::Event>> {
                 out.push_back(vec![Event::PointerMoved(p)]);
                 out.push_back(vec![button(p, cmd == "down")]);
             }
+            // the clipboard's text arriving (with KN_CLIP_HTML: its rich text)
+            ("paste", _) => {
+                out.push_back(vec![Event::Paste(rest.replace("\\s", " ").replace("\\n", "\n"))]);
+                out.push_back(vec![]);
+            }
             ("type", _) => {
                 out.push_back(vec![Event::Text(rest.replace("\\s", " "))]);
                 out.push_back(vec![]);

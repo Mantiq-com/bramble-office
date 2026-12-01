@@ -219,6 +219,27 @@ mod system {
     pub fn set_html(html: &str, plain: &str) -> bool {
         with(|c| c.set_html(html, Some(plain)).ok()).is_some()
     }
+
+    /// The clipboard's rich text as RTF, for a copy that has no HTML.  Read on Wayland
+    /// compositors with the data-control protocol (KDE, wlroots: Sway, Hyprland…); elsewhere
+    /// rich text comes as HTML, which every office app and browser offers.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub fn rtf() -> Option<String> {
+        use std::io::Read;
+        use wl_clipboard_rs::paste::{get_contents, ClipboardType, MimeType, Seat};
+        std::env::var_os("WAYLAND_DISPLAY")?;
+        ["text/rtf", "application/rtf", "text/richtext"].iter().find_map(|mime| {
+            let (mut pipe, _) = get_contents(ClipboardType::Regular, Seat::Unspecified, MimeType::Specific(mime)).ok()?;
+            let mut bytes = Vec::new();
+            pipe.read_to_end(&mut bytes).ok()?;
+            Some(String::from_utf8_lossy(&bytes).into_owned()).filter(|t| t.trim_start().starts_with("{\\rtf"))
+        })
+    }
+
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    pub fn rtf() -> Option<String> {
+        None
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -245,9 +266,20 @@ mod system {
     pub fn set_html(_: &str, _: &str) -> bool {
         false
     }
+    pub fn rtf() -> Option<String> {
+        None
+    }
 }
 
 pub use system::{files, image, set_files, set_image, text};
+
+/// The clipboard's rich text as RTF (see `system::rtf` for where it can be read).
+pub fn rtf() -> Option<String> {
+    if hosted() {
+        return None;
+    }
+    system::rtf()
+}
 
 static HOSTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -259,6 +291,10 @@ pub fn set_hosted(on: bool) {
 
 /// The clipboard's rich text as HTML (a page or a document copied with its formatting).
 pub fn html() -> Option<String> {
+    // automated checks (no clipboard in a headless compositor): the HTML in a file
+    if let Some(p) = std::env::var_os("KN_CLIP_HTML") {
+        return std::fs::read_to_string(p).ok();
+    }
     if HOSTED.load(std::sync::atomic::Ordering::Relaxed) {
         return None;
     }
@@ -271,9 +307,68 @@ pub fn set_html(html: &str, plain: &str) -> bool {
     !HOSTED.load(std::sync::atomic::Ordering::Relaxed) && system::set_html(html, plain)
 }
 
+static MATCH_STYLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Edit > Paste and Match Style: the paste about to arrive takes the look of the text it lands
+/// in (`rich` answers None for it, once).
+pub fn match_style_next() {
+    MATCH_STYLE.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether the paste arriving now is a Paste and Match Style (asked once per paste).
+pub fn take_match_style() -> bool {
+    MATCH_STYLE.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A front end owns the clipboard (`set_hosted`).
+pub fn hosted() -> bool {
+    HOSTED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The formatted text behind a paste of `plain` from another app: the clipboard's HTML, else
+/// its RTF, read as paragraphs with their emphasis, headings and lists (`richtext::for_paste`:
+/// the other app's fonts, sizes and colours stay behind).  None when the clipboard holds only
+/// plain text, when its rich text says nothing more than the plain text does, when it isn't
+/// this paste's text (the front end's own clipboard) or after `match_style_next`.
+pub fn rich(plain: &str) -> Option<Vec<kn_model::richtext::InPara>> {
+    if take_match_style() || hosted() || plain.trim().is_empty() {
+        return None;
+    }
+    rich_from(html().as_deref(), rtf, plain)
+}
+
+/// `rich`, given the clipboard's formats.
+pub fn rich_from(html: Option<&str>, rtf: impl FnOnce() -> Option<String>, plain: &str) -> Option<Vec<kn_model::richtext::InPara>> {
+    use kn_model::richtext;
+    let paras = html.map(richtext::from_html).filter(|p| !p.is_empty()).or_else(|| rtf().map(|r| richtext::from_rtf(&r)))?;
+    let paras = richtext::for_paste(paras);
+    if !richtext::has_formatting(&paras) {
+        return None;
+    }
+    // the same text as the plain one: its first letters are in it (the plain text of a list
+    // has its numbers too, a table's its tabs)
+    let letters = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let head: String = letters(&richtext::plain_text(&paras)).chars().take(24).collect();
+    (!head.is_empty() && letters(plain).contains(&head)).then_some(paras)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rich_text_behind_a_paste() {
+        let html = "<p>Plain and <b>bold</b></p><ul><li>one</li></ul>";
+        let rich = rich_from(Some(html), || None, "Plain and bold\n• one").expect("formatted");
+        assert_eq!(rich.len(), 2);
+        assert!(rich[0].runs[1].1.bold && rich[1].list == Some((false, 0)));
+        // nothing more than the text, another text's formatting, no HTML but RTF
+        assert!(rich_from(Some("<p>Plain and bold</p>"), || None, "Plain and bold").is_none());
+        assert!(rich_from(Some(html), || None, "something else copied since").is_none());
+        let rtf = rich_from(None, || Some(r"{\rtf1 Plain and {\b bold}\par}".to_string()), "Plain and bold").expect("from RTF");
+        assert!(rtf[0].runs[1].1.bold);
+        assert!(rich_from(None, || None, "Plain").is_none());
+    }
 
     #[test]
     fn uri_lists() {

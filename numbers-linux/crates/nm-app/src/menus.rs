@@ -930,6 +930,7 @@ pub(crate) fn enabled(app: &App, name: &str) -> bool {
         "Redo" => app.hist.can_redo(),
         "Cut" | "Copy" | "Delete" | "Duplicate Selection" => cells || obj,
         "Paste" => has_doc,
+        "Paste and Match Style" if app.canvas.editing.is_some() => true,
         "Paste and Match Style" | "Paste and Preserve Style" => cells && app.cell_clip.is_some(),
         "Paste Formula Results" => cells && crate::clip::has_formulas(app),
         "Clear All" | "Edit Formula" | "Select > Row" | "Select > Column" | "Table > Insert Current Date" | "Table > Insert Current Time" | "Text > Auto-Align Table Cell" | "Conditional Highlighting…" => cells,
@@ -1750,6 +1751,11 @@ pub fn run(app: &mut App, ctx: &egui::Context, name: &str) {
             } else {
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
             }
+        }
+        // text being typed: the clipboard's text alone, in the look of the text it lands in
+        "Paste and Match Style" if app.canvas.editing.is_some() => {
+            kn_ui::clipboard::match_style_next();
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
         }
         "Paste and Match Style" => {
             crate::clip::paste(app, crate::clip::PasteMode::MatchStyle);

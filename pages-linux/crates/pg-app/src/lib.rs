@@ -3,7 +3,7 @@
 //! (`.pages`) documents through the suite's iWork crates.
 //!
 //! Automated checks with no human present (the app screenshots itself and quits):
-//! `CS_SNAP=out.png [CS_PAGE=n] [CS_ZOOM=z] [CS_CMD=menu command,…] [CS_SCRIPT="click x y; type …; key …; menu …"] [CS_SAVE=out.pages] letters file.pages`
+//! `CS_SNAP=out.png [CS_PAGE=n] [CS_ZOOM=z] [CS_CMD=menu command,…] [CS_SCRIPT="click x y; type …; paste …; key …; menu …"] [CS_SAVE=out.pages] letters file.pages`
 //! Headless conversion: `letters --pdf|--docx|--rtf|--txt|--epub|--html|--png in out`.
 
 mod app;

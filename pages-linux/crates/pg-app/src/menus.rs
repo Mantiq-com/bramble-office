@@ -1166,10 +1166,14 @@ pub fn run(app: &mut App, ctx: &egui::Context, name: &str) {
         "Paste" | "Paste and Preserve Style" | "Paste and Match Style" => {
             if app.obj_clip_active && (app.cursor.is_none() || objects_focus(app)) {
                 crate::insert::paste_objects(app, 20.0);
-            } else if let Some(clip) = app.text_clip.clone() {
+            } else if let Some(clip) = app.text_clip.clone().filter(|c| kn_ui::clipboard::hosted() || kn_ui::clipboard::text().is_none_or(|t| t.replace("\r\n", "\n") == c.text)) {
+                // Letters' own copy, still what the clipboard holds
                 crate::text::paste(app, &clip.text, name == "Paste and Match Style");
             } else {
                 // the system clipboard: egui sends it as a Paste event; ask for it
+                if name == "Paste and Match Style" {
+                    kn_ui::clipboard::match_style_next();
+                }
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
             }
         }
