@@ -127,7 +127,7 @@ fn render_thumb(app: &mut App, ui: &egui::Ui, pi: usize, h: f32) -> Option<egui:
 }
 
 fn toc(app: &mut App, ui: &mut egui::Ui) {
-    let edit_id = egui::Id::new("toc-sidebar-edit");
+    let edit_id = egui::Id::unique("toc-sidebar-edit");
     let mut editing = ui.data(|d| d.get_temp::<bool>(edit_id)).unwrap_or(false);
     ui.add_space(8.0);
     ui.horizontal(|ui| {

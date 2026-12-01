@@ -38,6 +38,9 @@ final Map<int, (num, ui.Image)> _thumbs = {};
 class _SidebarState extends State<Sidebar> {
   final Set<int> _busy = {};
 
+  /// The table of contents shows its Edit list (which paragraph styles it lists).
+  bool _tocEdit = false;
+
   void act(String a) {
     widget.engine.action('side:$a');
     widget.onChanged();
@@ -113,17 +116,35 @@ class _SidebarState extends State<Sidebar> {
 
   Widget _toc(Look look) {
     final heads = [for (final h in (widget.s['headings'] as List? ?? [])) h as List];
+    // [style id, name, listed]: the paragraph styles the Edit list ticks
+    final styles = [for (final t in (widget.s['tocStyles'] as List? ?? [])) t as List];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const SizedBox(height: 8),
-      Padding(padding: const EdgeInsets.only(left: 8), child: Text('Table of Contents', style: Look.font(13, look.text, bold: true))),
+      Row(children: [
+        const SizedBox(width: 8),
+        Expanded(child: Text('Table of Contents', style: Look.font(13, look.text, bold: true))),
+        if (styles.isNotEmpty)
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => setState(() => _tocEdit = !_tocEdit),
+            child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: Text(_tocEdit ? 'Done' : 'Edit', style: Look.font(11, look.accent))),
+          ),
+      ]),
       const SizedBox(height: 6),
       const DSeparator(),
+      if (_tocEdit)
+        Expanded(
+          child: ListView(padding: const EdgeInsets.only(left: 8, top: 4), children: [
+            for (final t in styles) DCheckbox(on: t[2] == true, label: t[1] as String, onChanged: (on) => act('tocstyle:${t[0]}:${on ? 1 : 0}')),
+          ]),
+        )
+      else
       Expanded(
         child: ListView(children: [
           if (heads.isEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 20, left: 4, right: 4),
-              child: Text('Use paragraph styles in your document to populate the table of contents.', style: Look.font(9, look.textDim)),
+              child: Text('Use paragraph styles in your document to populate the table of contents. Tap Edit to choose which styles it lists.', style: Look.font(9, look.textDim)),
             ),
           for (final h in heads)
             GestureDetector(
