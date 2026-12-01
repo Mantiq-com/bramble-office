@@ -46,6 +46,7 @@ impl InPara {
 /// Write paragraphs into a new Blank document.
 pub fn build(paras: &[InPara]) -> Pages {
     let mut p = Pages::new_blank(false);
+    crate::tocnav::list_heading_styles(&mut p.doc);
     let Some(body) = p.body_storage() else { return p };
     let mut h = History::default();
     p.doc.begin(&mut h, "Import");

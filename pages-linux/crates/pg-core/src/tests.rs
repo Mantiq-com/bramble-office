@@ -1433,3 +1433,100 @@ fn word_list_levels_round_trip() {
     // read again: the same lists
     check(&docx::build(&docx::read(&again).unwrap()), "read again");
 }
+
+/// The table of contents sidebar's entries: (level, text).
+fn sidebar_entries(p: &Pages) -> Vec<(usize, String)> {
+    lay(p).headings.iter().map(|(_, level, text, _)| (*level, text.trim().to_string())).collect()
+}
+
+/// A document with nested headings, written into Apple's Blank template as Pages writes one.
+fn nested_headings() -> Pages {
+    use kn_model::edit::History;
+    let mut p = Pages::new_blank(false);
+    let b = p.body_storage().unwrap();
+    let mut h = History::default();
+    let lines = [("Heading", "Chapter One"), ("Body", "Some text."), ("Heading 2", "First part"), ("Body", "More text."), ("Heading 2", "Second part"), ("Heading", "Chapter Two"), ("Heading 2", "Third part"), ("Body", "The end.")];
+    p.doc.begin(&mut h, "Typing");
+    edit::replace(&mut p.doc, &mut h, b, 0, 0, &lines.iter().map(|l| l.1).collect::<Vec<_>>().join("\n"));
+    p.doc.end(&mut h);
+    let mut at = 0;
+    for (style, text) in lines {
+        let id = edit::para_style_named(&p.doc, style).unwrap_or_else(|| panic!("{style} style"));
+        p.doc.begin(&mut h, "Style");
+        assert!(edit::set_para_style(&mut p.doc, &mut h, b, at, at, id));
+        p.doc.end(&mut h);
+        at += text.len() + 1;
+    }
+    p
+}
+
+#[test]
+fn toc_sidebar_lists_the_styles_the_file_ticks() {
+    use kn_model::edit::History;
+    let mut p = nested_headings();
+    let mut h = History::default();
+    // Blank ticks Heading alone, as a new Pages document does
+    assert_eq!(sidebar_entries(&p), [(1, "Chapter One".to_string()), (1, "Chapter Two".to_string())]);
+    // Heading 2 ticked too (Pages' Table of Contents view > Edit): nested under the headings
+    let h2 = edit::para_style_named(&p.doc, "Heading 2").unwrap();
+    p.doc.begin(&mut h, "Table of Contents Styles");
+    tocnav::set_listed(&mut p.doc, &mut h, h2, true);
+    p.doc.end(&mut h);
+    let nested: Vec<(usize, String)> = [(1, "Chapter One"), (2, "First part"), (2, "Second part"), (1, "Chapter Two"), (2, "Third part")].iter().map(|(l, t)| (*l, t.to_string())).collect();
+    assert_eq!(sidebar_entries(&p), nested);
+    // a heading with its own formatting (a variation of the style, without a name) and styles
+    // named in another language are listed all the same
+    let b = p.body_storage().unwrap();
+    p.doc.begin(&mut h, "Align");
+    assert!(edit::set_para_props(&mut p.doc, &mut h, b, 0, 0, &|m| m.set_f32("space_after", 30.0)));
+    p.doc.end(&mut h);
+    for (from, to) in [("Heading", "Titre"), ("Heading 2", "Sous-section")] {
+        let id = edit::para_style_named(&p.doc, from).unwrap();
+        p.doc.file.obj_mut(id).unwrap().msg_mut_or_create("super").set_str("name", to);
+    }
+    assert_eq!(sidebar_entries(&p), nested);
+    // saved and opened again: the same list (the choice is kept in the file)
+    let path = save(&mut p, "E-toc-sidebar.pages");
+    let back = Pages::open(&path).unwrap();
+    assert_eq!(sidebar_entries(&back), nested);
+    assert!(tocnav::styles(&back.doc).iter().any(|(_, name, listed)| name == "Sous-section" && *listed));
+    // unticked again: gone from the list
+    let mut p = back;
+    let h2 = edit::para_style_named(&p.doc, "Sous-section").unwrap();
+    p.doc.begin(&mut h, "Table of Contents Styles");
+    tocnav::set_listed(&mut p.doc, &mut h, h2, false);
+    p.doc.end(&mut h);
+    assert_eq!(sidebar_entries(&p).len(), 2);
+}
+
+#[test]
+fn toc_sidebar_without_a_choice_in_the_file_lists_headings() {
+    // an older file: no paragraph style says whether it is listed
+    let mut p = nested_headings();
+    let ids: Vec<ObjId> = p.file().objects_of("TSWP.ParagraphStyleArchive").map(|(id, _)| id).collect();
+    for id in ids {
+        if let Some(pp) = p.doc.file.obj_mut(id).and_then(|m| m.msg_mut("para_properties")) {
+            pp.fields.retain(|f| f.num != 44);
+        }
+    }
+    let e = sidebar_entries(&p);
+    assert_eq!(e.iter().map(|x| x.0).collect::<Vec<_>>(), [1, 2, 2, 1, 2], "{e:?}");
+    // ticking a style then writes the whole choice into the file
+    let mut h = kn_model::edit::History::default();
+    let h2 = edit::para_style_named(&p.doc, "Heading 2").unwrap();
+    p.doc.begin(&mut h, "Table of Contents Styles");
+    tocnav::set_listed(&mut p.doc, &mut h, h2, false);
+    p.doc.end(&mut h);
+    assert_eq!(sidebar_entries(&p), [(1, "Chapter One".to_string()), (1, "Chapter Two".to_string())]);
+}
+
+#[test]
+fn toc_sidebar_of_imported_documents_nests_headings() {
+    // Markdown, and the same builder Word / web pages / RTF go through
+    let p = import::build(&import::from_markdown("# One\n\ntext\n\n## One A\n\n### Deep\n\n# Two\n"));
+    assert_eq!(sidebar_entries(&p).iter().map(|x| x.0).collect::<Vec<_>>(), [1, 2, 3, 1]);
+    // a Word document laid out as Word does
+    let listed = |p: &Pages, name: &str| tocnav::styles(&p.doc).iter().any(|(_, n, on)| n == name && *on);
+    let w = docx::build(&docx::WordDoc::default());
+    assert!(listed(&w, "Heading") && listed(&w, "Heading 2") && listed(&w, "Heading 3") && !listed(&w, "Body"));
+}

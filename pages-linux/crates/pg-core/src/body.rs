@@ -53,8 +53,6 @@ pub struct ParaExtra {
     pub drawables: Vec<ObjId>,
     /// The paragraph holds a table of contents (TSWP.TOCAttachmentArchive -> TOCInfoArchive).
     pub toc: Option<ObjId>,
-    /// Outline level for the table of contents (headings), when the style is listed in the TOC.
-    pub show_in_toc: bool,
     /// Section starting with this paragraph (TP.SectionArchive).
     pub section: Option<ObjId>,
 }
@@ -514,7 +512,6 @@ pub fn build(k: &KeyFile, storage: ObjId, default_para_style: Option<ObjId>, ctx
                 .map(|s| (s.color, s.width)),
             border_edges: style::lookup(&props, |p| p.u64("border_positions")).unwrap_or(0),
             border_offset: style::lookup(&props, |p| p.msg("historical_rule_offset").and_then(|o| o.f32("y"))),
-            show_in_toc: b("show_in_toc"),
             ..Default::default()
         };
         // a drop cap entry is its own paragraph's (Pages lists one where a paragraph has a drop
