@@ -581,7 +581,8 @@ impl Editor {
         if !ours && !self.view.paste_md {
             inc.files = kn_ui::clipboard::files();
             if inc.files.is_empty() {
-                inc.html = kn_ui::clipboard::html();
+                // (a copy with RTF and no HTML: read as the same plain HTML)
+                inc.html = kn_ui::clipboard::html().or_else(|| kn_ui::clipboard::rtf().map(|r| kn_model::richtext::to_html(&kn_model::richtext::from_rtf(&r))));
                 if img.is_some() || inc.html.is_some() || text.is_none() {
                     inc.image = kn_ui::clipboard::image().or_else(|| img.and_then(kn_ui::clipboard::color_image_png)).map(|i| (i.png, i.key));
                 }

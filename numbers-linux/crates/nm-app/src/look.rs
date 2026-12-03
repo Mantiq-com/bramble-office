@@ -84,15 +84,23 @@ impl Look {
 
 /// The title bar and toolbar's background.
 pub fn header_bg() -> egui::Color32 {
+    kn_ui::usertheme::color("toolbar-bg", header_bg_builtin())
+}
+
+fn header_bg_builtin() -> egui::Color32 {
     if kn_ui::theme::is_light() { kn_ui::theme::TOOLBAR_BG() } else { kn_ui::theme::tint(egui::Color32::from_gray(0x1e)) }
 }
 
 /// The sheet tabs' strip.
 pub fn tabs_bg() -> egui::Color32 {
-    if kn_ui::theme::is_light() { kn_ui::theme::gray(0x24) } else { kn_ui::theme::tint(egui::Color32::from_gray(0x26)) }
+    kn_ui::usertheme::color("tab-bar-bg", if kn_ui::theme::is_light() { kn_ui::theme::gray(0x24) } else { kn_ui::theme::tint(egui::Color32::from_gray(0x26)) })
 }
 
 /// A toolbar capsule's fill.
 pub fn capsule_fill() -> egui::Color32 {
+    kn_ui::usertheme::color("toolbar-button-bg", capsule_fill_builtin())
+}
+
+fn capsule_fill_builtin() -> egui::Color32 {
     if kn_ui::theme::is_light() { kn_ui::theme::tint(egui::Color32::from_gray(0xf4)) } else { kn_ui::theme::tint(egui::Color32::from_gray(0x3c)) }
 }

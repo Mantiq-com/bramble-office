@@ -3,7 +3,7 @@
 //! (`.pages`) documents through the suite's iWork crates.
 //!
 //! Automated checks with no human present (the app screenshots itself and quits):
-//! `CS_SNAP=out.png [CS_PAGE=n] [CS_ZOOM=z] [CS_CMD=menu command,…] [CS_SCRIPT="click x y; type …; key …; menu …"] [CS_SAVE=out.pages] letters file.pages`
+//! `CS_SNAP=out.png [CS_PAGE=n] [CS_ZOOM=z] [CS_CMD=menu command,…] [CS_SCRIPT="click x y; type …; paste …; key …; menu …"] [CS_SAVE=out.pages] letters file.pages`
 //! Headless conversion: `letters --pdf|--docx|--rtf|--txt|--epub|--html|--png in out`.
 
 mod app;
@@ -90,7 +90,7 @@ pub fn run() -> eframe::Result {
     kn_ui::update::init(kn_ui::update::AppInfo { name: "Letters", version: env!("CARGO_PKG_VERSION"), bin: "letters", appimage: "Letters-x86_64.AppImage", mac_bundle: "Letters.app" });
     move_cardstock_folders();
     pg_core::init();
-    let args: Vec<String> = std::env::args().collect();
+    let args: Vec<String> = kn_ui::args();
     // headless: letters --pdf in.pages out.pdf (and --docx --rtf --txt --epub --html --png)
     if let Some(fmt) = args.get(1).and_then(|a| a.strip_prefix("--")).filter(|f| ["pdf", "docx", "rtf", "txt", "epub", "html", "png"].contains(f)) {
         if args.len() != 4 {
@@ -125,14 +125,16 @@ pub fn run() -> eframe::Result {
     if !system_title_bar {
         kn_ui::winframe::request_margin();
     }
+    // CS_SIZE=WxH: the window's size (checks of small windows)
+    let size = std::env::var("CS_SIZE").ok().and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse::<f32>().ok()?, h.parse::<f32>().ok()?]))).unwrap_or([1360.0, 900.0]);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_decorations(system_title_bar)
             .with_transparent(!system_title_bar || cfg!(target_os = "linux"))
             .with_title("Letters")
             .with_app_id(std::env::var("FLATPAK_ID").unwrap_or_else(|_| "letters".into())) // (in a Flatpak, its app id, so the desktop finds the icon)
-            .with_inner_size([1360.0, 900.0])
-            .with_min_inner_size([700.0, 450.0])
+            .with_inner_size(size)
+            .with_min_inner_size([size[0].min(700.0), size[1].min(450.0)])
             .with_icon(app_icon())
             .with_drag_and_drop(true),
         ..Default::default()

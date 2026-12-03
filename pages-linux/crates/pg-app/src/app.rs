@@ -251,6 +251,9 @@ pub struct App {
     pub look: crate::look::Look,
     pub settings: crate::settings::Settings,
     pub show_settings: bool,
+    /// the suite's synced folder (Settings > Sync; kn_ui::sync)
+    #[cfg(not(target_arch = "wasm32"))]
+    pub sync: kn_ui::sync::Sync,
     /// View > Go To > Page…: the page number typed.
     pub go_to: Option<String>,
     /// File > New: the template chooser.
@@ -277,6 +280,8 @@ impl App {
     /// The app on a context of its own (also without a window: the Flutter front end, ffi.rs).
     pub fn with_ctx(ctx: &egui::Context, files: Vec<PathBuf>) -> App {
         let look = crate::look::Look::load();
+        // (the custom theme this app used last, before the look is applied)
+        kn_ui::usertheme::startup("letters");
         look.apply(ctx);
         ctx.options_mut(|o| {
             o.zoom_with_keyboard = false;
@@ -373,6 +378,8 @@ impl App {
             look,
             settings,
             show_settings: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            sync: kn_ui::sync::Sync::new("Letters", std::env::var_os("CS_SNAP").is_some() || std::env::var_os("CS_SCRIPT").is_some()),
             go_to: None,
             chooser: false,
             opening: Vec::new(),
@@ -383,6 +390,7 @@ impl App {
             equation_target: None,
         };
         app.canvas.zoom = app.settings.default_zoom;
+        app.canvas.fit = app.settings.default_fit;
         match files.split_first() {
             Some((p, rest)) if app.automated => {
                 app.open(p);
@@ -482,6 +490,9 @@ impl App {
     }
 
     pub fn remember(&self, p: &Path) {
+        // (opened or saved in the synced folder: synced a little later)
+        #[cfg(not(target_arch = "wasm32"))]
+        self.sync.saved(p);
         if self.automated {
             return;
         }
@@ -499,6 +510,9 @@ impl App {
         // (the touch front end: documents open fitting the width)
         if self.canvas.open_fit_width {
             self.canvas.fit = crate::canvas::Fit::Width;
+        } else if self.settings.default_fit != crate::canvas::Fit::None {
+            // Settings > Default Zoom: Fit Width / Fit Page (the zoom then follows the window)
+            self.canvas.fit = self.settings.default_fit;
         }
         let u = p.ui_state();
         self.ruler = u.ruler;
@@ -594,7 +608,7 @@ impl App {
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(p) = file_dialog(|d| {
+        if let Some(p) = doc_dialog(|d| {
             d.add_filter("Documents", &["pages", "docx", "rtf", "txt", "md", "html"])
                 .add_filter("Pages document", &["pages"])
                 .add_filter("Word document", &["docx"])
@@ -638,7 +652,7 @@ impl App {
                 (Some(p), false) => p.clone(),
                 _ => {
                     let stem = self.untitled_name.clone().or_else(|| self.word.as_ref().and_then(|wm| wm.path.file_stem()).map(|s| s.to_string_lossy().into_owned())).unwrap_or_else(|| "Untitled".into());
-                    match file_dialog(|d| d.add_filter("Pages document", &["pages"]).add_filter("Word document", &["docx"]).set_file_name(format!("{stem}.pages")).save_file()) {
+                    match doc_dialog(|d| d.add_filter("Pages document", &["pages"]).add_filter("Word document", &["docx"]).set_file_name(format!("{stem}.pages")).save_file()) {
                         Some(p) => p,
                         None => return,
                     }
@@ -1289,11 +1303,17 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let t0 = web_time::Instant::now();
-        kn_ui::glass::native_blur(frame, kn_ui::glass::translucent_panes());
+        kn_ui::glass::native_blur(frame, crate::look::any_translucent());
         let ctx = ui.ctx().clone();
         kn_ui::begin_frame(&ctx);
+        // (the custom theme's file edited: shown at once; its guide window)
+        if kn_ui::usertheme::tick(&ctx) {
+            self.look.apply(&ctx);
+        }
         kn_ui::scale::apply(&ctx, self.settings.ui_scale);
         kn_ui::form::set_pref(self.settings.ui_layout);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.sync.tick(&ctx);
         if self.cursor.is_some() && !self.chooser {
             kn_ui::typing(&ctx);
         }
@@ -1570,8 +1590,14 @@ impl App {
                 .exact_size(180.0 * st)
                 .resizable(false)
                 .show_separator_line(false)
-                .frame(egui::Frame::new().fill(theme::SIDEBAR_BG()).corner_radius(corners([false, false, true, false])))
-                .show(ui, |ui| crate::sidebar::sidebar(self, ui))
+                .frame(egui::Frame::new().fill(if crate::look::translucent_sidebar() { Color32::TRANSPARENT } else { theme::SIDEBAR_BG() }).corner_radius(corners([false, false, true, false])))
+                .show(ui, |ui| {
+                    // (Settings > Translucent page thumbnails: the frosted backdrop, as the inspector's)
+                    if crate::look::translucent_sidebar() {
+                        kn_ui::glass::pane_background_rounded(ui, theme::SIDEBAR_BG(), corners([false, false, true, false]));
+                    }
+                    crate::sidebar::sidebar(self, ui)
+                })
                 .response
                 .rect;
             left_w = r.width();
@@ -1665,6 +1691,12 @@ pub(crate) fn file_dialog<T>(f: impl FnOnce(kn_ui::files::FileDialog) -> Option<
     f(kn_ui::files::FileDialog::new())
 }
 
+/// [`file_dialog`] for opening and saving documents: it starts in Letters' folder of the synced
+/// Bramble folder while sync is on.
+pub(crate) fn doc_dialog<T>(f: impl FnOnce(kn_ui::files::FileDialog) -> Option<T>) -> Option<T> {
+    file_dialog(|_| f(kn_ui::files::dialog()))
+}
+
 /// CS_SCRIPT="click 400 300; dclick 400 300; drag 100 100 300 100; type hello; key Enter; key ctrl+Z; wait"
 /// (window points). Each step becomes a few frames of events.
 fn parse_script(s: &str) -> std::collections::VecDeque<Vec<egui::Event>> {
@@ -1747,6 +1779,11 @@ fn parse_script(s: &str) -> std::collections::VecDeque<Vec<egui::Event>> {
                 let p = Pos2::new(*x, *y);
                 out.push_back(vec![Event::PointerMoved(p)]);
                 out.push_back(vec![button(p, cmd == "down")]);
+            }
+            // the clipboard's text arriving (with KN_CLIP_HTML: its rich text)
+            ("paste", _) => {
+                out.push_back(vec![Event::Paste(rest.replace("\\s", " ").replace("\\n", "\n"))]);
+                out.push_back(vec![]);
             }
             ("type", _) => {
                 out.push_back(vec![Event::Text(rest.replace("\\s", " "))]);

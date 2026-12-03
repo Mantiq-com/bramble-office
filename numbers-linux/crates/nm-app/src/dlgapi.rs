@@ -603,6 +603,9 @@ fn settings_state(app: &App) -> Value {
         "app": "Values",
         "android": cfg!(target_os = "android"),
         "windows": cfg!(target_os = "windows"),
+        // Theme: a custom theme file (None, then the themes folder's), as desktop's picker
+        "custom_themes": kn_ui::usertheme::picker().0.into_iter().map(|(p, n)| json!([p, n])).collect::<Vec<_>>(),
+        "custom_theme": kn_ui::usertheme::picker().1,
         "themes": themes,
         "themeName": theme_name,
         "scales": std::iter::once(0).chain(kn_ui::scale::CHOICES).map(|p| json!([p, if p == 0 { "Default".to_string() } else { format!("{p}%") }])).collect::<Vec<_>>(),
@@ -646,6 +649,13 @@ fn set_setting(app: &mut App, ctx: &egui::Context, field: &str, v: &Value) {
     let (l, s) = (&mut app.look, &mut app.settings);
     match field {
         "close" => app.show_settings = false,
+        "custom_theme" => {
+            if kn_ui::usertheme::pick("values", &st) {
+                app.look.apply(ctx);
+                app.version += 1;
+            }
+            return;
+        }
         "dark" => l.dark = b,
         "color_theme" => l.color_theme = st,
         "liquid_glass" => l.liquid_glass = b,

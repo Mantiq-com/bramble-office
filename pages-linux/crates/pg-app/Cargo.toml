@@ -1,6 +1,6 @@
 [package]
 name = "pg-app"
-version = "0.5.2"
+version = "0.6.1"
 edition = "2024"
 license = "GPL-3.0-only"
 
@@ -27,6 +27,7 @@ tiny-skia = "0.12.0"
 web-time = "1.1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+kn-ui = { path = "../../../keynote-linux/crates/kn-ui", features = ["sync"] }
 eframe = { version = "0.37.0", default-features = false, features = ["wgpu", "wayland", "x11", "default_fonts", "clipboard"] }
 winit = { version = "0.30.13", default-features = false, features = ["wayland-csd-adwaita"] }
 

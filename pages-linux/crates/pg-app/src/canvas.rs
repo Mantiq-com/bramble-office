@@ -753,12 +753,12 @@ pub fn canvas(app: &mut App, ui: &mut egui::Ui) -> bool {
     }
     if let Some((m, _)) = &app.message {
         let r = Rect::from_center_size(pos2(rect.center().x, rect.max.y - 60.0), vec2((m.len() as f32 * 7.5 + 40.0).min(rect.width() - 40.0), 34.0));
-        painter.rect_filled(r, 17.0, theme::gray(0x30).gamma_multiply(0.95));
+        painter.rect_filled(r, 17.0, kn_ui::usertheme::color("panel-bg", theme::gray(0x30)).gamma_multiply(0.95));
         painter.text(r.center(), egui::Align2::CENTER_CENTER, m, egui::FontId::proportional(13.0), theme::TEXT());
     }
     if app.screen_view {
         let r = Rect::from_min_size(pos2(rect.max.x - 190.0, rect.min.y + 10.0), vec2(176.0, 26.0));
-        painter.rect_filled(r, 13.0, theme::gray(0x30).gamma_multiply(0.92));
+        painter.rect_filled(r, 13.0, kn_ui::usertheme::color("panel-bg", theme::gray(0x30)).gamma_multiply(0.92));
         painter.circle_filled(pos2(r.min.x + 14.0, r.center().y), 4.0, accent_orange());
         painter.text(pos2(r.min.x + 26.0, r.center().y), egui::Align2::LEFT_CENTER, "Screen View is on.", egui::FontId::proportional(12.5), theme::TEXT());
     }
@@ -875,7 +875,7 @@ fn paint_pages(app: &mut App, ui: &egui::Ui, painter: &egui::Painter, rect: Rect
         }
         let sr = Rect::from_min_max(app.canvas.to_screen(pr.min), app.canvas.to_screen(pr.max));
         // a soft shadow all round the page (Pages'), which also parts the pages
-        painter.add(egui::Shadow { offset: [0, 1], blur: 8, spread: 0, color: Color32::from_black_alpha(45) }.as_shape(sr, 0.0));
+        kn_ui::usertheme::page_edge(&painter, sr, egui::Shadow { offset: [0, 1], blur: 8, spread: 0, color: Color32::from_black_alpha(45) });
         painter.rect_filled(sr, 0.0, Color32::WHITE);
         let page_h = l.page_setup(pi).height;
         let n_strips = (page_h / STRIP).ceil() as i32;
@@ -906,7 +906,10 @@ fn paint_pages(app: &mut App, ui: &egui::Ui, painter: &egui::Painter, rect: Rect
                 painter.image(tex.id(), dest, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, shown / STRIP)), Color32::WHITE);
             }
         }
-        painter.rect_stroke(sr, 0.0, Stroke::new(0.5, Color32::from_gray(0x4d)), egui::StrokeKind::Outside);
+        // (the page's hairline; a custom theme's page-edge draws its own edge instead)
+        if kn_ui::usertheme::word("page-edge").is_none() {
+            painter.rect_stroke(sr, 0.0, Stroke::new(0.5, Color32::from_gray(0x4d)), egui::StrokeKind::Outside);
+        }
         // Show Layout: the text area and header / footer bands
         if app.show_layout {
             let s = &l.setup;

@@ -192,6 +192,9 @@ pub fn merge_cells(app: &mut App, t: nm_core::kn_format::ObjId, b: (u32, u32, u3
 /// Copy the selected cells (merges taken in whole). Returns the tab-separated text.
 pub fn copy(app: &mut App) -> Option<String> {
     let sel = app.sel?;
+    if app.multi_sel() {
+        return copy_ranges(app, sel);
+    }
     let t = sel.table;
     let (r0, c0, r1, c1) = app.with_merges(t, sel.block());
     let mut cells = Vec::new();
@@ -229,6 +232,44 @@ pub fn copy(app: &mut App) -> Option<String> {
         }
     }
     app.cell_clip = Some(CellClip { rows: r1 - r0 + 1, cols: c1 - c0 + 1, cells, tsv: tsv.clone(), origin: (r0, c0), doc: app.doc().map(nm_core::kn_model::insert::doc_identity).unwrap_or_default(), merges, whole, looks, grid, sizes: Default::default(), name: String::new(), headers: None });
+    app.obj_clip_active = false;
+    Some(tsv)
+}
+
+/// Copy of a Cmd / Ctrl-click selection: the rows and columns its ranges cover, side by side
+/// (what lies between them left out); a cell of those rows and columns outside every range goes
+/// as an empty cell. Merges are not copied.
+fn copy_ranges(app: &mut App, sel: crate::app::Sel) -> Option<String> {
+    let t = sel.table;
+    let ranges: Vec<(u32, u32, u32, u32)> = app.sel_ranges(sel).into_iter().map(|b| app.with_merges(t, b)).collect();
+    let (rows, cols) = crate::multisel::spans(&ranges);
+    let values = app.doc().map(|d| d.cell_values(t)).unwrap_or_default();
+    let mut cells = Vec::new();
+    let mut lines = Vec::new();
+    for &r in &rows {
+        let mut line = Vec::new();
+        for &c in &cols {
+            let mut cc = cell_copy(app, t, r, c)?;
+            if ranges.iter().any(|b| crate::multisel::contains(*b, r, c)) {
+                cc.value = app.mrow(t, r).and_then(|mr| values.get(&(mr, c)).cloned());
+                cc.covered = false;
+                cc.outline = None;
+            } else {
+                cc = CellCopy { formula: None, shown: String::new(), format: CellFormat::Automatic, style: None, covered: false, edges: Default::default(), outline: None, value: None, ..cc };
+            }
+            let shown = &cc.shown;
+            line.push(if shown.contains(['\n', '\t', '"']) { format!("\"{}\"", shown.replace('"', "\"\"")) } else { shown.clone() });
+            cells.push(cc);
+        }
+        lines.push(line.join("\t"));
+    }
+    let tsv = match lines.join("\n") {
+        t if t.is_empty() => "\n".to_string(),
+        t => t,
+    };
+    let (looks, grid) = app.table(t).map(|(_, d)| (region_looks(d), grid_lines(d))).unwrap_or_default();
+    let origin = (*rows.first()?, *cols.first()?);
+    app.cell_clip = Some(CellClip { rows: rows.len() as u32, cols: cols.len() as u32, cells, tsv: tsv.clone(), origin, doc: app.doc().map(nm_core::kn_model::insert::doc_identity).unwrap_or_default(), merges: Vec::new(), whole: None, looks, grid, sizes: Default::default(), name: String::new(), headers: None });
     app.obj_clip_active = false;
     Some(tsv)
 }
@@ -395,7 +436,7 @@ pub fn has_formulas(app: &App) -> bool {
 pub fn clear_style(app: &mut App) {
     let Some(sel) = app.sel else { return };
     let t = sel.table;
-    let blocks = app.model_blocks(t, sel.block());
+    let blocks = app.sel_blocks(sel);
     app.edit("Cut", |d, h| -> Result<(), nm_core::kn_format::Error> {
         for b in &blocks {
             d.set_cells_fill(h, t, *b, Some(&nm_core::kn_model::format::FillSpec::None))?;
@@ -548,6 +589,52 @@ mod tests {
         assert_eq!(cell(&a, t, 6, 2).0, "d");
         assert_eq!(cell(&a, t, 6, 2).1.fill, Fill::Color(red()));
         assert_ne!(cell(&a, t, 5, 1).1.fill, Fill::Color(red()));
+    }
+
+    /// A Cmd / Ctrl-click selection of B2:B3 and D5: Copy puts the cells side by side (the
+    /// rows and columns between left out), Delete empties every range, Fill and Bold reach
+    /// every range and nothing else.
+    #[test]
+    fn several_ranges() {
+        let mut a = app();
+        let t = tables(&a)[0];
+        put(&mut a, t, 1, 1, "a");
+        put(&mut a, t, 2, 1, "b");
+        put(&mut a, t, 4, 3, "d");
+        put(&mut a, t, 3, 2, "between");
+        sel(&mut a, t, (1, 1), (2, 1));
+        let s = a.sel.unwrap();
+        let mut more = a.sel_ranges(s);
+        let active = more.pop().unwrap();
+        let (more, active) = crate::multisel::toggle(&more, active, 4, 3);
+        a.set_multi_sel(t, more, active);
+        assert!(a.multi_sel());
+        assert_eq!(a.sel_ranges(a.sel.unwrap()), vec![(1, 1, 2, 1), (4, 3, 4, 3)]);
+        // copy: rows 2, 3, 5 and columns B, D
+        assert_eq!(copy(&mut a).unwrap(), "a\t\nb\t\n\td");
+        let clip = a.cell_clip.clone().unwrap();
+        assert_eq!((clip.rows, clip.cols), (3, 2));
+        // fill and bold: the selected cells only
+        a.fill_selection(egui::Color32::RED);
+        crate::editing::set_text(&mut a, "Bold", TextProp::Bold(true));
+        a.refresh();
+        for (r, c) in [(1, 1), (2, 1), (4, 3)] {
+            assert_eq!(cell(&a, t, r, c).1.fill, Fill::Color(red()), "fill of {r},{c}");
+            assert!(cell(&a, t, r, c).1.text.bold, "bold {r},{c}");
+        }
+        assert_ne!(cell(&a, t, 3, 2).1.fill, Fill::Color(red()));
+        assert!(!cell(&a, t, 3, 2).1.text.bold);
+        // delete: every range, the cell between them kept
+        crate::canvas::clear_cells(&mut a);
+        a.refresh();
+        assert_eq!(cell(&a, t, 1, 1).0, "");
+        assert_eq!(cell(&a, t, 2, 1).0, "");
+        assert_eq!(cell(&a, t, 4, 3).0, "");
+        assert_eq!(cell(&a, t, 3, 2).0, "between");
+        // any other change of the selection drops the other ranges
+        a.sel = Some(Sel::cell(t, 0, 0));
+        assert!(!a.multi_sel());
+        assert_eq!(a.sel_ranges(a.sel.unwrap()), vec![(0, 0, 0, 0)]);
     }
 
     /// One cell selected: the whole range goes in from it (the table grows to take it), every

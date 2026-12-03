@@ -101,6 +101,9 @@ pub struct App {
     pub chart_edit: Option<crate::chartedit::ChartEdit>,
     pub settings: crate::settings::Settings,
     pub show_settings: bool,
+    /// the suite's synced folder (Settings > Sync; kn_ui::sync)
+    #[cfg(not(target_arch = "wasm32"))]
+    pub sync: kn_ui::sync::Sync,
     pub show_goto: bool,
     pub link_dialog: crate::links::LinkDialog,
     pub(crate) goto_buf: String,
@@ -284,6 +287,8 @@ impl App {
             chart_edit: None,
             settings: crate::settings::Settings::load(),
             show_settings: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            sync: kn_ui::sync::Sync::new("Keydeck", std::env::var_os("KN_SNAP").is_some() || std::env::var_os("KN_CMD").is_some()),
             show_goto: false,
             link_dialog: Default::default(),
             goto_buf: String::new(),
@@ -359,6 +364,8 @@ impl App {
                 _ => ViewMode::Navigator,
             };
         }
+        // (the custom theme this app used last, before the look is applied)
+        kn_ui::usertheme::startup("keydeck");
         crate::settings::apply(ctx, &app.settings);
         for f in files {
             app.open_path(f);
@@ -918,10 +925,10 @@ impl App {
             let r = egui::Rect::from_min_size(full.min + egui::vec2(i as f32 * w, 0.0), egui::vec2(w, full.height()));
             let resp = ui.interact(r, egui::Id::unique(("doc-tab", i)), egui::Sense::click());
             let active = i == self.active_tab;
-            let fill = if active { theme::TOOLBAR_BG() } else if resp.hovered() { theme::gray(0x26) } else { theme::gray(0x1c) };
+            let fill = if active { kn_ui::usertheme::color("tab-active-bg", theme::TOOLBAR_BG()) } else if resp.hovered() { kn_ui::usertheme::color("control-hover-bg", theme::gray(0x26)) } else { kn_ui::usertheme::color("tab-bar-bg", theme::gray(0x1c)) };
             p.rect_filled(r, 0.0, fill);
             if i > 0 {
-                p.line_segment([r.left_top() + egui::vec2(0.0, 5.0), r.left_bottom() - egui::vec2(0.0, 5.0)], egui::Stroke::new(1.0, theme::gray(0x3a)));
+                p.line_segment([r.left_top() + egui::vec2(0.0, 5.0), r.left_bottom() - egui::vec2(0.0, 5.0)], egui::Stroke::new(1.0, kn_ui::usertheme::color("separator", theme::gray(0x3a))));
             }
             let dirty = self.tab_dirty(i);
             let name = format!("{}{}", self.tab_name(i), if dirty { " \u{2014} Edited" } else { "" });
@@ -932,7 +939,7 @@ impl App {
             let ch = ui.interact(cr, egui::Id::unique(("doc-tab-x", i)), egui::Sense::click());
             if resp.hovered() || ch.hovered() {
                 if ch.hovered() {
-                    p.rect_filled(cr, 3.0, theme::gray(0x44));
+                    p.rect_filled(cr, 3.0, kn_ui::usertheme::color("control-hover-bg", theme::gray(0x44)));
                 }
                 let k = 4.0;
                 let st = egui::Stroke::new(1.2, theme::TEXT_DIM());
@@ -1016,7 +1023,7 @@ impl App {
             let ch = ui.interact(cr, egui::Id::unique(("doc-tab-x", i)), egui::Sense::click());
             if resp.hovered() || ch.hovered() {
                 if ch.hovered() {
-                    p.circle_filled(cr.center(), 8.0, theme::gray(0x44));
+                    p.circle_filled(cr.center(), 8.0, kn_ui::usertheme::color("control-hover-bg", theme::gray(0x44)));
                 }
                 let k = 3.5;
                 let st = egui::Stroke::new(1.2, theme::TEXT_DIM());
@@ -1042,7 +1049,7 @@ impl App {
                 p.circle_filled(plus.center(), plus.width() / 2.0 - 2.0, Color32::from_white_alpha(if light { 90 } else { 18 }));
             }
         } else {
-            p.circle_filled(plus.center(), plus.width() / 2.0, if pl.hovered() { theme::gray(0x48) } else if light { theme::tint(Color32::from_rgb(0xe8, 0xe8, 0xe8)) } else { theme::tint(Color32::from_rgb(0x35, 0x35, 0x35)) });
+            p.circle_filled(plus.center(), plus.width() / 2.0, if pl.hovered() { kn_ui::usertheme::color("control-hover-bg", theme::gray(0x48)) } else if light { theme::tint(Color32::from_rgb(0xe8, 0xe8, 0xe8)) } else { theme::tint(Color32::from_rgb(0x35, 0x35, 0x35)) });
         }
         let st = egui::Stroke::new(1.4, theme::TEXT());
         p.line_segment([plus.center() - egui::vec2(5.0, 0.0), plus.center() + egui::vec2(5.0, 0.0)], st);
@@ -1229,7 +1236,7 @@ impl App {
         {
             let (tx, rx) = channel();
             std::thread::spawn(move || {
-                let f = kn_ui::files::FileDialog::new().add_filter("Presentations", &["key", "pptx"]).add_filter("Keynote Presentation", &["key"]).add_filter("PowerPoint", &["pptx"]).set_title("Open").pick_file();
+                let f = kn_ui::files::dialog().add_filter("Presentations", &["key", "pptx"]).add_filter("Keynote Presentation", &["key"]).add_filter("PowerPoint", &["pptx"]).set_title("Open").pick_file();
                 let _ = tx.send(f);
             });
             self.jobs.push(Job::PickOpen(rx));
@@ -1331,9 +1338,9 @@ impl App {
             let (tx, rx) = channel();
             std::thread::spawn(move || {
                 let f = if name.to_ascii_lowercase().ends_with(".pptx") {
-                    kn_ui::files::FileDialog::new().add_filter("PowerPoint", &["pptx"]).add_filter("Keynote Presentation", &["key"]).set_file_name(&name).save_file()
+                    kn_ui::files::dialog().add_filter("PowerPoint", &["pptx"]).add_filter("Keynote Presentation", &["key"]).set_file_name(&name).save_file()
                 } else {
-                    kn_ui::files::FileDialog::new().add_filter("Keynote Presentation", &["key"]).add_filter("PowerPoint", &["pptx"]).set_file_name(&name).save_file()
+                    kn_ui::files::dialog().add_filter("Keynote Presentation", &["key"]).add_filter("PowerPoint", &["pptx"]).set_file_name(&name).save_file()
                 };
                 let _ = tx.send(f);
             });
@@ -1525,6 +1532,8 @@ impl App {
                     doc.path = Some(p.clone());
                     doc.dirty = false;
                     self.remember_path(&p);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    self.sync.saved(&p);
                     self.notify(format!("Saved {} ({})", p.display(), if hybrid { "PowerPoint + Keydeck" } else { "PowerPoint" }));
                 }
                 Some(Err(e)) => self.notify(format!("Couldn't save: {e}")),
@@ -1533,7 +1542,11 @@ impl App {
             return;
         }
         match crate::textures::guarded("save", || doc.save_as(&p)) {
-            Some(Ok(())) => self.notify(format!("Saved {}", p.display())),
+            Some(Ok(())) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                self.sync.saved(&p);
+                self.notify(format!("Saved {}", p.display()));
+            }
             Some(Err(e)) => self.notify(format!("Couldn't save: {e}")),
             None => self.notify("Couldn't save: internal error"),
         }
@@ -2027,7 +2040,7 @@ impl App {
     }
 
     fn snapshot(&mut self, ctx: &egui::Context) {
-        let loading = self.loading() || (std::env::args().nth(1).is_some() && self.doc.is_none());
+        let loading = self.loading() || (kn_ui::args().len() > 1 && self.doc.is_none());
         let Some((path, frames)) = self.snap.as_mut() else { return };
         // (the app sleeps when nothing changes: keep frames coming until the shot is taken)
         ctx.request_repaint_after(Duration::from_millis(16));
@@ -2213,7 +2226,7 @@ impl App {
         let draw_button = |ui: &mut egui::Ui, what: &str, r: egui::Rect| {
             let resp = ui.interact(r, ui.scope_id().with(("winbtn", what.to_string())), egui::Sense::click());
             let c = r.center();
-            let bg = if resp.hovered() { crate::theme::gray(0x55) } else { crate::theme::gray(0x3c) };
+            let bg = if resp.hovered() { kn_ui::usertheme::color("control-hover-bg", crate::theme::gray(0x55)) } else { kn_ui::usertheme::color("control-bg", crate::theme::gray(0x3c)) };
             ui.painter().circle_filled(c, 11.0, bg);
             let st = egui::Stroke::new(1.3, theme::TEXT());
             match what {
@@ -2498,8 +2511,14 @@ impl eframe::App for App {
         crate::glass::native_blur(_frame, crate::glass::translucent_panes());
         let ctx = ui.ctx().clone();
         kn_ui::begin_frame(&ctx);
+        // (the custom theme's file edited: shown at once; its guide window)
+        if kn_ui::usertheme::tick(&ctx) {
+            crate::settings::apply(&ctx, &self.settings);
+        }
         kn_ui::scale::apply(&ctx, self.settings.ui_scale);
         kn_ui::form::set_pref(self.settings.ui_layout);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.sync.tick(&ctx);
         if self.canvas.editing.is_some() {
             kn_ui::typing(&ctx);
         }
@@ -2657,7 +2676,7 @@ impl App {
                     .y;
             }
             if tabs_h > 0.0 {
-                top_y = egui::Panel::top("tabbar").exact_size(28.0).frame(egui::Frame::new().fill(theme::gray(0x1c)).inner_margin(egui::Margin::ZERO)).show(ui, |ui| self.tab_bar_classic(ui)).response.rect.max.y;
+                top_y = egui::Panel::top("tabbar").exact_size(28.0).frame(egui::Frame::new().fill(kn_ui::usertheme::color("tab-bar-bg", theme::gray(0x1c))).inner_margin(egui::Margin::ZERO)).show(ui, |ui| self.tab_bar_classic(ui)).response.rect.max.y;
             }
             tabs_h = 0.0;
             tb_h = 0.0;

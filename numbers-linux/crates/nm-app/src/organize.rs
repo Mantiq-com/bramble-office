@@ -205,7 +205,7 @@ fn sort(app: &mut App, ui: &mut egui::Ui, t: ObjId, td: &TableData) {
     // Sort Now (green, as Numbers)
     let can = !rules.is_empty() && !categorized;
     let w = ui.available_width();
-    let b = egui::Button::new(RichText::new("Sort Now").color(Color32::WHITE).size(14.0)).fill(if can { theme::ACCENT() } else { theme::ACCENT().gamma_multiply(0.5) }).corner_radius(7.0).min_size(egui::vec2(w, 30.0));
+    let b = egui::Button::new(RichText::new("Sort Now").color(kn_ui::usertheme::color("selection-text", Color32::WHITE)).size(14.0)).fill(if can { theme::ACCENT() } else { theme::ACCENT().gamma_multiply(0.5) }).corner_radius(7.0).min_size(egui::vec2(w, 30.0));
     if ui.add_enabled(can, b).clicked() {
         commit(app);
         let range = if selected {

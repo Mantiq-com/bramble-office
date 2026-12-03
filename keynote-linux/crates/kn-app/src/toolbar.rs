@@ -307,8 +307,8 @@ pub(crate) fn label(app: &App, id: &str) -> &'static str {
 fn cell(ui: &mut egui::Ui, rect: Rect, icon_rect: Rect, id_salt: (&str, usize), icon: Icon, text: &str, mode: u8, on: bool, enabled: bool, sense: Sense, solo: bool) -> egui::Response {
     let resp = ui.interact(rect, ui.scope_id().with(id_salt), sense);
     let hover = resp.hovered() && enabled;
-    let bg = if on { theme::gray(0x5a) } else if hover { theme::gray(0x48) } else { Color32::TRANSPARENT };
-    let col = if enabled { theme::gray(0xee) } else { theme::gray(0x70) };
+    let bg = if on { kn_ui::usertheme::color("control-selected-bg", theme::gray(0x5a)) } else if hover { kn_ui::usertheme::color("control-hover-bg", theme::gray(0x48)) } else { Color32::TRANSPARENT };
+    let col = if enabled { kn_ui::usertheme::color("icon-color", theme::gray(0xee)) } else { kn_ui::usertheme::color("disabled", theme::gray(0x70)) };
     match mode {
         3 => {
             if bg != Color32::TRANSPARENT {
@@ -328,8 +328,8 @@ fn cell(ui: &mut egui::Ui, rect: Rect, icon_rect: Rect, id_salt: (&str, usize), 
             }
             let s = 22.0_f32.min(icon_rect.height() - 8.0);
             draw(ui.painter(), Rect::from_center_size(icon_rect.center(), vec2(s, s)), icon, col);
-            if mode == 1 {
-                crate::theme::centered(ui.painter(), pos2(rect.center().x, rect.max.y - 7.0), text, label_font(), if enabled { theme::TEXT_DIM() } else { theme::gray(0x70) });
+            if mode == 1 && kn_ui::theme::toolbar_labels() {
+                crate::theme::centered(ui.painter(), pos2(rect.center().x, rect.max.y - 7.0), text, label_font(), if enabled { theme::TEXT_DIM() } else { kn_ui::usertheme::color("disabled", theme::gray(0x70)) });
             }
         }
     }
@@ -509,7 +509,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 let resp = ui.interact(r, ui.scope_id().with(("tb", i)), sense);
                 let zr = Rect::from_center_size(pos2(r.center().x, cy), vec2(76.0, cap_h - 4.0));
                 if resp.hovered() {
-                    ui.painter().rect_filled(zr.shrink(2.0), 16.0, theme::gray(0x48));
+                    ui.painter().rect_filled(zr.shrink(2.0), 16.0, kn_ui::usertheme::color("control-hover-bg", theme::gray(0x48)));
                 }
                 let text = match app.zoom {
                     Zoom::Fit => "Fit".to_string(),
@@ -566,7 +566,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         // (a circle of its own, as any lone button)
         caps.push(capsule::solo_rect(r.center()));
         if resp.hovered() {
-            capsule::solo_highlight(ui.painter(), r.center(), theme::gray(0x48));
+            capsule::solo_highlight(ui.painter(), r.center(), kn_ui::usertheme::color("control-hover-bg", theme::gray(0x48)));
         }
         draw(ui.painter(), Rect::from_center_size(r.center(), vec2(18.0, 18.0)), Icon::Overflow, theme::TEXT());
         egui::Popup::menu(&resp).show(|ui| {
@@ -589,7 +589,8 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             egui::Shape::rect_stroke(c, r, Stroke::new(1.0, Color32::from_white_alpha(22)), egui::StrokeKind::Inside),
         ]
     };
-    ui.painter().set(painter_idx, egui::Shape::Vec(capsule::shapes(ui.ctx(), &caps, &dark)));
+    // (under Liquid Glass a press grows its capsule and lights it: kn_ui::press)
+    kn_ui::press::paint_capsules(ui, painter_idx, &caps, &dark);
     app.tb.rects = rects;
     if let Some(i) = drag_start {
         app.tb.drag = Some(Payload::Item { id: list[i].clone(), from: Some(i) });
@@ -618,7 +619,7 @@ fn title_item(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, tr: Rect, c
     let cut = galley.rows.first().is_some_and(|r| r.text().ends_with('…')) && !title.ends_with('…');
     let resp = if cut && app.tb.title_edit.is_none() { resp.on_hover_text(title) } else { resp };
     if resp.hovered() {
-        ui.painter().rect_filled(hit, 8.0, theme::gray(0x3a));
+        ui.painter().rect_filled(hit, 8.0, kn_ui::usertheme::color("control-hover-bg", theme::gray(0x3a)));
         draw(ui.painter(), Rect::from_center_size(pos2(hit.max.x - 14.0, name_y + 1.0), vec2(11.0, 11.0)), Icon::ChevronDown, theme::TEXT_DIM());
     }
     let p = ui.painter();
@@ -663,7 +664,7 @@ fn title_item(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, tr: Rect, c
     if let Some((name, dir)) = app.tb.title_edit.as_mut() {
         let area = egui::Area::new(egui::Id::unique("doc-title-popover")).order(egui::Order::Foreground).fixed_pos(pos2(hit.min.x, hit.max.y + 6.0));
         let r = area.show(ctx, |ui| {
-            egui::Frame::new().fill(theme::gray(0x2c)).stroke(Stroke::new(1.0, theme::gray(0x48))).corner_radius(10).inner_margin(14).shadow(egui::Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(110) }).show(ui, |ui| {
+            egui::Frame::new().fill(kn_ui::usertheme::color("panel-bg", theme::gray(0x2c))).stroke(Stroke::new(1.0, kn_ui::usertheme::color("control-border", theme::gray(0x48)))).corner_radius(10).inner_margin(14).shadow(egui::Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(110) }).show(ui, |ui| {
                 ui.set_width(300.0);
                 egui::Grid::new("doc-title-grid").num_columns(2).spacing([10.0, 10.0]).show(ui, |ui| {
                     ui.label("Name:");
@@ -973,7 +974,7 @@ pub fn sheet(app: &mut App, ctx: &egui::Context) {
     let w = (app.tb.bar.width() - 40.0).clamp(600.0, 1000.0).min(screen.width() - 40.0);
     let top = pos2(app.tb.bar.center().x, app.tb.bar.max.y + 6.0);
     egui::Area::new(egui::Id::unique("customize-toolbar")).order(egui::Order::Foreground).fixed_pos(top - vec2(w / 2.0, 0.0)).show(ctx, |ui| {
-        egui::Frame::new().fill(theme::gray(0x2a)).corner_radius(14).stroke(Stroke::new(1.0, theme::gray(0x44))).shadow(egui::Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(120) }).inner_margin(20).show(ui, |ui| {
+        egui::Frame::new().fill(kn_ui::usertheme::color("panel-bg", theme::gray(0x2a))).corner_radius(14).stroke(Stroke::new(1.0, kn_ui::usertheme::color("control-border", theme::gray(0x44)))).shadow(egui::Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(120) }).inner_margin(20).show(ui, |ui| {
             ui.set_width(w - 40.0);
             ui.label(egui::RichText::new("Drag your favorite items into the toolbar…").size(13.5).color(theme::TEXT()));
             ui.add_space(10.0);
@@ -994,23 +995,23 @@ pub fn sheet(app: &mut App, ctx: &egui::Context) {
                     let label_col = theme::TEXT().gamma_multiply(dim);
                     match dd.id {
                         SPACE => {
-                            p.rect_stroke(Rect::from_center_size(ic, vec2(30.0, 30.0)), 2.0, Stroke::new(1.0, theme::gray(0x80).gamma_multiply(dim)), egui::StrokeKind::Inside);
+                            p.rect_stroke(Rect::from_center_size(ic, vec2(30.0, 30.0)), 2.0, Stroke::new(1.0, kn_ui::usertheme::color("control-border", theme::gray(0x80)).gamma_multiply(dim)), egui::StrokeKind::Inside);
                         }
                         FLEX => {
                             let b = Rect::from_center_size(ic, vec2(52.0, 30.0));
-                            p.rect_stroke(b, 2.0, Stroke::new(1.0, theme::gray(0x80)), egui::StrokeKind::Inside);
-                            crate::theme::centered(&p, ic, "←···→", FontId::proportional(10.0), theme::gray(0xa0));
+                            p.rect_stroke(b, 2.0, Stroke::new(1.0, kn_ui::usertheme::color("control-border", theme::gray(0x80))), egui::StrokeKind::Inside);
+                            crate::theme::centered(&p, ic, "←···→", FontId::proportional(10.0), kn_ui::usertheme::color("text-dim", theme::gray(0xa0)));
                         }
                         INSPECTOR => {
                             let b = Rect::from_center_size(ic, vec2(96.0, 32.0));
-                            p.rect_filled(b, 16.0, theme::gray(0x40).gamma_multiply(dim));
+                            p.rect_filled(b, 16.0, kn_ui::usertheme::color("control-bg", theme::gray(0x40)).gamma_multiply(dim));
                             for (n, icon) in [Icon::Format, Icon::Animate, Icon::Document].into_iter().enumerate() {
-                                draw(p, Rect::from_center_size(pos2(b.min.x + 16.0 + n as f32 * 32.0, ic.y), vec2(18.0, 18.0)), icon, theme::gray(0xee).gamma_multiply(dim));
+                                draw(p, Rect::from_center_size(pos2(b.min.x + 16.0 + n as f32 * 32.0, ic.y), vec2(18.0, 18.0)), icon, kn_ui::usertheme::color("icon-color", theme::gray(0xee)).gamma_multiply(dim));
                             }
                         }
                         _ => {
-                            p.circle_filled(ic, 20.0, theme::gray(0x40).gamma_multiply(dim));
-                            draw(p, Rect::from_center_size(ic, vec2(22.0, 22.0)), dd.icon, theme::gray(0xee).gamma_multiply(dim));
+                            p.circle_filled(ic, 20.0, kn_ui::usertheme::color("control-bg", theme::gray(0x40)).gamma_multiply(dim));
+                            draw(p, Rect::from_center_size(ic, vec2(22.0, 22.0)), dd.icon, kn_ui::usertheme::color("icon-color", theme::gray(0xee)).gamma_multiply(dim));
                         }
                     }
                     let text = if dd.id == INSPECTOR { "Format  Animate  Document" } else { dd.label };
@@ -1030,13 +1031,13 @@ pub fn sheet(app: &mut App, ctx: &egui::Context) {
             // the default set as one strip
             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::drag());
             let p = ui.painter();
-            p.rect_filled(r, 10.0, theme::gray(0x33));
+            p.rect_filled(r, 10.0, kn_ui::usertheme::color("control-bg", theme::gray(0x33)));
             let shown: Vec<&str> = DEFAULT.iter().copied().filter(|id| !is_space(id)).collect();
             let step = (r.width() - 40.0) / shown.len() as f32;
             for (n, id) in shown.iter().enumerate() {
                 let c = pos2(r.min.x + 20.0 + step * (n as f32 + 0.5), r.min.y + 22.0);
                 let dd = def(id).unwrap();
-                draw(p, Rect::from_center_size(c, vec2(20.0, 20.0)), if *id == ZOOM { Icon::ChevronDown } else { dd.icon }, theme::gray(0xee));
+                draw(p, Rect::from_center_size(c, vec2(20.0, 20.0)), if *id == ZOOM { Icon::ChevronDown } else { dd.icon }, kn_ui::usertheme::color("icon-color", theme::gray(0xee)));
                 crate::theme::centered(&p, c + vec2(0.0, 25.0), dd.label, FontId::proportional(11.0), theme::TEXT_DIM());
             }
             if resp.drag_started() {
@@ -1059,7 +1060,7 @@ pub fn sheet(app: &mut App, ctx: &egui::Context) {
                     app.settings.save();
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(egui::Button::new(egui::RichText::new("Done").color(Color32::WHITE)).fill(theme::ACCENT()).min_size(vec2(80.0, 26.0))).clicked() {
+                    if ui.add(egui::Button::new(egui::RichText::new("Done").color(kn_ui::usertheme::color("selection-text", Color32::WHITE))).fill(theme::ACCENT()).min_size(vec2(80.0, 26.0))).clicked() {
                         app.show_customize_toolbar = false;
                     }
                 });

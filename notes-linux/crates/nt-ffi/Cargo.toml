@@ -1,6 +1,6 @@
 [package]
 name = "nt-ffi"
-version = "0.5.2"
+version = "0.6.2"
 edition = "2024"
 license = "GPL-3.0-only"
 
@@ -12,4 +12,6 @@ path = "src/lib.rs"
 
 [dependencies]
 nt-core = { path = "../nt-core" }
+# reading rich text pasted from other apps (HTML), as the desktop apps do
+kn-model = { path = "../../../keynote-linux/crates/kn-model" }
 serde_json = "1"

@@ -67,6 +67,10 @@ pub struct App {
     drawables_for: (u64, usize),
     pub canvas: Canvas,
     pub sel: Option<Sel>,
+    /// Cmd / Ctrl-click: the selection's other ranges in `sel`'s table (shown rows, inclusive),
+    /// kept only while `sel` is still what `sel_more_for` says (any other change of `sel` drops them).
+    pub sel_more: Vec<crate::multisel::Block>,
+    pub sel_more_for: Option<Sel>,
     pub inspector: bool,
     pub insp_tab: InspTab,
     pub message: Option<(String, f64)>,
@@ -208,6 +212,9 @@ pub struct App {
     pub look: crate::look::Look,
     pub settings: crate::settings::Settings,
     pub show_settings: bool,
+    /// the suite's synced folder (Settings > Sync; kn_ui::sync)
+    #[cfg(not(target_arch = "wasm32"))]
+    pub sync: kn_ui::sync::Sync,
     /// The document's saved window state (see [`Self::load`]).
     pub saved_views: Option<nm_core::UiState>,
     /// Where each undo / redo step was made: the sheet and selection just before it (Numbers
@@ -233,6 +240,8 @@ impl App {
     pub fn with_ctx(ctx: &egui::Context, file: Option<PathBuf>) -> App {
         // Keydeck's look and settings (colour theme, appearance, glass)
         let look = crate::look::Look::load();
+        // (the custom theme this app used last, before the look is applied)
+        kn_ui::usertheme::startup("values");
         look.apply(ctx);
         // Ctrl+Plus / Minus zoom the sheet, not the whole interface (egui's own keyboard zoom off)
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -247,6 +256,8 @@ impl App {
             drawables_for: (0, usize::MAX),
             canvas: Canvas::default(),
             sel: None,
+            sel_more: Vec::new(),
+            sel_more_for: None,
             inspector: true,
             insp_tab: InspTab::Table,
             message: None,
@@ -335,6 +346,8 @@ impl App {
                 s
             },
             show_settings: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            sync: kn_ui::sync::Sync::new("Values", std::env::var_os("NM_SNAP").is_some() || std::env::var_os("NM_SCRIPT").is_some()),
             saved_views: None,
             undo_where: Vec::new(),
             redo_where: Vec::new(),
@@ -403,6 +416,9 @@ impl App {
     }
 
     pub fn remember(&self, p: &Path) {
+        // (opened or saved in the synced folder: synced a little later)
+        #[cfg(not(target_arch = "wasm32"))]
+        self.sync.saved(p);
         // automated checks leave the user's list alone
         if self.automated {
             return;
@@ -507,7 +523,7 @@ impl App {
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(p) = file_dialog(|d| d.add_filter("Spreadsheets", &["numbers", "xlsx", "csv", "tsv", "txt"]).add_filter("Numbers spreadsheet", &["numbers"]).add_filter("Excel", &["xlsx", "xlsm"]).add_filter("CSV / TSV", &["csv", "tsv", "txt"]).pick_file()) {
+        if let Some(p) = doc_dialog(|d| d.add_filter("Spreadsheets", &["numbers", "xlsx", "csv", "tsv", "txt"]).add_filter("Numbers spreadsheet", &["numbers"]).add_filter("Excel", &["xlsx", "xlsm"]).add_filter("CSV / TSV", &["csv", "tsv", "txt"]).pick_file()) {
             self.open(&p);
         }
     }
@@ -556,7 +572,7 @@ impl App {
                 let (mut path, compat) = (x.path.clone(), x.compat);
                 // a new workbook: where to put it
                 if path.as_os_str().is_empty() {
-                    let Some(p) = file_dialog(|d| d.add_filter("Excel workbook", &["xlsx"]).set_file_name("Untitled.xlsx").save_file()) else { return };
+                    let Some(p) = doc_dialog(|d| d.add_filter("Excel workbook", &["xlsx"]).set_file_name("Untitled.xlsx").save_file()) else { return };
                     path = p;
                 }
                 self.save_excel(&path, compat);
@@ -564,7 +580,7 @@ impl App {
             }
             if save_as {
                 let stem = self.title().trim_end_matches(".numbers").trim_end_matches(".xlsx").to_string();
-                let Some(p) = file_dialog(|d| d.add_filter("Numbers spreadsheet", &["numbers"]).add_filter("Excel workbook", &["xlsx"]).set_file_name(format!("{stem}.numbers")).save_file()) else { return };
+                let Some(p) = doc_dialog(|d| d.add_filter("Numbers spreadsheet", &["numbers"]).add_filter("Excel workbook", &["xlsx"]).set_file_name(format!("{stem}.numbers")).save_file()) else { return };
                 if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("xlsx")) {
                     let compat = self.excel.as_ref().is_some_and(|x| x.compat);
                     self.save_excel(&p, compat);
@@ -576,7 +592,7 @@ impl App {
             let Some(wb) = &mut self.wb else { return };
             let path = match (&wb.doc.path, save_as) {
                 (Some(p), false) => p.clone(),
-                _ => match file_dialog(|d| d.add_filter("Numbers spreadsheet", &["numbers"]).set_file_name(format!("{}.numbers", self.untitled_name.as_deref().unwrap_or("Untitled"))).save_file()) {
+                _ => match doc_dialog(|d| d.add_filter("Numbers spreadsheet", &["numbers"]).set_file_name(format!("{}.numbers", self.untitled_name.as_deref().unwrap_or("Untitled"))).save_file()) {
                     Some(p) => p,
                     None => return,
                 },
@@ -1036,6 +1052,41 @@ impl App {
     /// The merge's top-left cell for a cell inside a merge (where its content lives).
     pub fn merge_origin(&self, t: ObjId, r: u32, c: u32) -> (u32, u32) {
         self.table(t).and_then(|(_, td)| td.merge_at(r, c)).map(|m| (m.row, m.col)).unwrap_or((r, c))
+    }
+
+    /// The selected ranges of `sel` (shown rows, merges not widened): the other ranges of a
+    /// Cmd / Ctrl-click selection, then `sel`'s own block.
+    pub fn sel_ranges(&self, sel: Sel) -> Vec<crate::multisel::Block> {
+        let mut v = if self.sel_more_for == Some(sel) && self.sel == Some(sel) { self.sel_more.clone() } else { Vec::new() };
+        v.push(sel.block());
+        v
+    }
+
+    /// Every selected range of `sel` in the table's own rows (see `model_blocks`).
+    pub fn sel_blocks(&self, sel: Sel) -> Vec<(u32, u32, u32, u32)> {
+        self.sel_ranges(sel).into_iter().flat_map(|b| self.model_blocks(sel.table, b)).collect()
+    }
+
+    /// More than one range is selected.
+    pub fn multi_sel(&self) -> bool {
+        self.sel.is_some_and(|s| self.sel_ranges(s).len() > 1)
+    }
+
+    /// Set the active range, keeping the other ranges (a Cmd / Ctrl-drag growing its range).
+    pub fn set_sel_keep_more(&mut self, s: Sel) {
+        let keep = self.sel.is_some() && self.sel_more_for == self.sel && self.sel.is_some_and(|o| o.table == s.table);
+        self.sel = Some(s);
+        if keep {
+            self.sel_more_for = Some(s);
+        }
+    }
+
+    /// Set the selection to `more` plus the active range `active` in table `t`.
+    pub fn set_multi_sel(&mut self, t: ObjId, more: Vec<crate::multisel::Block>, active: crate::multisel::Block) {
+        let s = Sel { table: t, anchor: (active.0, active.1), cursor: (active.2, active.3) };
+        self.sel = Some(s);
+        self.sel_more = more;
+        self.sel_more_for = Some(s);
     }
 
     pub fn model_blocks(&self, t: ObjId, b: (u32, u32, u32, u32)) -> Vec<(u32, u32, u32, u32)> {
@@ -1508,7 +1559,7 @@ impl App {
                 // drawn by hand so tabs can slide while one is dragged (Mac N21: the dragged tab
                 // becomes the green pill and follows the pointer, the others slide aside over
                 // ~175 ms as it passes their middles, and it settles into its slot in ~100 ms)
-                let (font, colour) = if on { (egui::FontId::new(13.0, egui::FontFamily::Name("bold".into())), Color32::WHITE) } else { (egui::FontId::proportional(13.0), theme::TEXT_DIM()) };
+                let (font, colour) = if on { (egui::FontId::new(13.0, egui::FontFamily::Name("bold".into())), kn_ui::usertheme::color("selection-text", Color32::WHITE)) } else { (egui::FontId::proportional(13.0), theme::TEXT_DIM()) };
                 let galley = ui.painter().layout_no_wrap(shown.clone(), font.clone(), colour);
                 let size = egui::vec2((galley.size().x + 20.0).max(if on { 117.0 } else { 90.0 }), 27.0);
                 let (slot, r) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
@@ -1622,8 +1673,8 @@ impl App {
                 let cy = tab_rects.first().map(|r| r.center().y).unwrap_or(ui.max_rect().center().y);
                 let at = egui::Rect::from_min_size(egui::pos2(px - grab, cy - size.y / 2.0), size);
                 ui.painter().rect_filled(at, 14.0, accent());
-                let g = ui.painter().layout_no_wrap(name, egui::FontId::new(13.0, egui::FontFamily::Name("bold".into())), Color32::WHITE);
-                ui.painter().galley(at.center() - g.size() / 2.0, g, Color32::WHITE);
+                let g = ui.painter().layout_no_wrap(name, egui::FontId::new(13.0, egui::FontFamily::Name("bold".into())), kn_ui::usertheme::color("selection-text", Color32::WHITE));
+                ui.painter().galley(at.center() - g.size() / 2.0, g, kn_ui::usertheme::color("selection-text", Color32::WHITE));
                 ui.ctx().request_repaint();
             }
             // let go: the tab moves to the slot it was over, becomes the open sheet, and settles in
@@ -1742,7 +1793,7 @@ impl App {
         if let Some(sel) = self.sel {
             crate::canvas::commit(self);
             let t = sel.table;
-            let blocks = self.model_blocks(t, sel.block());
+            let blocks = self.sel_blocks(sel);
             self.edit("Fill", |d, h| blocks.iter().try_for_each(|b| d.set_cells_fill(h, t, *b, Some(&spec)).map(|_| ())));
         } else {
             let ids = self.selected_objs();
@@ -2167,13 +2218,14 @@ impl App {
             }
             let Some(sel) = self.sel else { return };
             // several cells: Numbers' quick calculations of the numbers among them
-            let (r0, c0, r1, c1) = sel.block();
-            if (r0, c0) != (r1, c1) {
+            // (every range of a Cmd / Ctrl-click selection)
+            let all = crate::multisel::cells(&self.sel_ranges(sel));
+            if all.len() > 1 {
                 let nums: Vec<f64> = self
                     .table(sel.table)
                     .map(|(_, t)| {
-                        (r0..=r1)
-                            .flat_map(|r| (c0..=c1).map(move |c| (r, c)))
+                        all.iter()
+                            .copied()
                             .filter(|(r, _)| t.row_heights.get(*r as usize).is_none_or(|h| *h > 0.0))
                             .filter_map(|(r, c)| {
                                 let s = t.cells.get((r * t.cols + c) as usize)?;
@@ -2183,7 +2235,7 @@ impl App {
                             .collect()
                     })
                     .unwrap_or_default();
-                let cells = (r1 - r0 + 1) * (c1 - c0 + 1);
+                let cells = all.len();
                 if nums.is_empty() {
                     ui.label(RichText::new(format!("{cells} cells")).color(theme::TEXT_DIM()));
                     return;
@@ -2513,8 +2565,14 @@ impl eframe::App for App {
         kn_ui::glass::native_blur(frame, kn_ui::glass::translucent_panes());
         let ctx = ui.ctx().clone();
         kn_ui::begin_frame(&ctx);
+        // (the custom theme's file edited: shown at once; its guide window)
+        if kn_ui::usertheme::tick(&ctx) {
+            self.look.apply(&ctx);
+        }
         kn_ui::scale::apply(&ctx, self.settings.ui_scale);
         kn_ui::form::set_pref(self.settings.ui_layout);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.sync.tick(&ctx);
         if self.canvas.editing.is_some() || self.canvas.edit.is_some() {
             kn_ui::typing(&ctx);
         }
@@ -2992,6 +3050,12 @@ pub(crate) fn file_dialog<T>(f: impl FnOnce(kn_ui::files::FileDialog) -> Option<
     f(kn_ui::files::FileDialog::new())
 }
 
+/// [`file_dialog`] for opening and saving documents: it starts in Values' folder of the synced
+/// Bramble folder while sync is on.
+pub(crate) fn doc_dialog<T>(f: impl FnOnce(kn_ui::files::FileDialog) -> Option<T>) -> Option<T> {
+    file_dialog(|_| f(kn_ui::files::dialog()))
+}
+
 /// NM_SCRIPT="click 400 300; dclick 400 300; drag 100 100 300 100; type hello; key Enter; key ctrl+Z; wait"
 /// (screen points). Each step becomes a few frames of events.
 fn parse_script(s: &str) -> std::collections::VecDeque<Vec<egui::Event>> {
@@ -3012,6 +3076,35 @@ fn parse_script(s: &str) -> std::collections::VecDeque<Vec<egui::Event>> {
                 out.push_back(vec![ev(true)]);
                 out.push_back(vec![ev(false)]);
                 out.push_back(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+                out.push_back(vec![]);
+            }
+            // a Cmd-click (Ctrl-click off the Mac)
+            ("cclick", [x, y]) => {
+                let p = Pos2::new(*x, *y);
+                let ev = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::COMMAND };
+                out.push_back(vec![Event::PointerMoved(p), Event::ModifiersChanged(Modifiers::COMMAND)]);
+                out.push_back(vec![ev(true)]);
+                out.push_back(vec![ev(false)]);
+                out.push_back(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+                out.push_back(vec![]);
+            }
+            // a Cmd-drag (Ctrl-drag off the Mac)
+            ("cdrag", [x1, y1, x2, y2]) => {
+                let (a, b) = (Pos2::new(*x1, *y1), Pos2::new(*x2, *y2));
+                let ev = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::COMMAND };
+                out.push_back(vec![Event::PointerMoved(a), Event::ModifiersChanged(Modifiers::COMMAND)]);
+                out.push_back(vec![ev(a, true)]);
+                for i in 1..=8 {
+                    out.push_back(vec![Event::PointerMoved(a + (b - a) * (i as f32 / 8.0))]);
+                }
+                out.push_back(vec![ev(b, false)]);
+                out.push_back(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+                out.push_back(vec![]);
+            }
+            // the pointer moved there, no click (hover states)
+            ("move", [x, y]) => {
+                out.push_back(vec![Event::PointerMoved(Pos2::new(*x, *y))]);
+                out.push_back(vec![]);
                 out.push_back(vec![]);
             }
             ("click", [x, y]) | ("dclick", [x, y]) => {

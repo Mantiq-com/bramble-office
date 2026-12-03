@@ -301,11 +301,11 @@ pub fn cell_panel(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
                         let on = edges == Some(e);
                         let (rect, resp) = ui.allocate_exact_size(egui::vec2(30.0, 26.0), egui::Sense::click());
                         let p = ui.painter();
-                        p.rect_filled(rect, 4.0, if on { theme::ACCENT() } else if resp.hovered() { theme::gray(0x48) } else { theme::gray(0x38) });
+                        p.rect_filled(rect, 4.0, if on { theme::ACCENT() } else if resp.hovered() { kn_ui::usertheme::color("control-hover-bg", theme::gray(0x48)) } else { kn_ui::usertheme::color("control-bg", theme::gray(0x38)) });
                         // a 2x2 grid with the edges it sets drawn bold
                         let b = egui::Rect::from_center_size(rect.center(), egui::vec2(14.0, 14.0));
-                        let thin = egui::Stroke::new(1.0, theme::gray(0x80));
-                        let bold = egui::Stroke::new(2.0, if on { Color32::WHITE } else { theme::gray(0xee) });
+                        let thin = egui::Stroke::new(1.0, kn_ui::usertheme::color("icon-color", theme::gray(0x80)));
+                        let bold = egui::Stroke::new(2.0, if on { kn_ui::usertheme::color("text", Color32::WHITE) } else { kn_ui::usertheme::color("text", theme::gray(0xee)) });
                         let (l, rr, tp, bt, cx, cy) = (b.min.x, b.max.x, b.min.y, b.max.y, b.center().x, b.center().y);
                         let lines = [
                             ([egui::pos2(l, tp), egui::pos2(rr, tp)], matches!(e, BorderEdges::All | BorderEdges::Outside | BorderEdges::Top)),
@@ -634,10 +634,10 @@ pub fn table_panel(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
                 let on = app.wb.as_ref().map(|w| &w.doc).is_some_and(|doc| doc.table_gridline(id, g));
                 let (rect, resp) = ui.allocate_exact_size(egui::vec2(40.0, 30.0), egui::Sense::click());
                 let p = ui.painter();
-                p.rect_filled(rect, 5.0, if on { theme::ACCENT() } else if resp.hovered() { theme::gray(0x48) } else { theme::gray(0x38) });
+                p.rect_filled(rect, 5.0, if on { theme::ACCENT() } else if resp.hovered() { kn_ui::usertheme::color("control-hover-bg", theme::gray(0x48)) } else { kn_ui::usertheme::color("control-bg", theme::gray(0x38)) });
                 let b = egui::Rect::from_center_size(rect.center(), egui::vec2(20.0, 16.0));
-                let thin = egui::Stroke::new(1.0, theme::gray(0x90));
-                let bold = egui::Stroke::new(2.0, if on { Color32::WHITE } else { theme::gray(0xee) });
+                let thin = egui::Stroke::new(1.0, kn_ui::usertheme::color("icon-color", theme::gray(0x90)));
+                let bold = egui::Stroke::new(2.0, if on { kn_ui::usertheme::color("text", Color32::WHITE) } else { kn_ui::usertheme::color("text", theme::gray(0xee)) });
                 p.rect_stroke(b, 1.0, thin, egui::StrokeKind::Inside);
                 let (x1, x2, y1, y2) = (b.min.x + b.width() / 3.0, b.min.x + 2.0 * b.width() / 3.0, b.min.y + b.height() / 3.0, b.min.y + 2.0 * b.height() / 3.0);
                 let line = |p: &egui::Painter, a: egui::Pos2, z: egui::Pos2, strong: bool| {

@@ -2847,6 +2847,26 @@ fn paste_rich_text_with_pictures() {
     assert!(super::clip::html_frag("<div><b>fn</b> main() {</div><div><span>    x</span></div>", Some("fn main() {\n    x"), &none).is_none());
     // HTML whose words aren't the plain text's: the plain text wins
     assert!(super::clip::html_frag("<b>hidden</b> shown", Some("shown"), &none).is_none());
+    // LibreOffice Writer's copy (paragraphs inside the list items) and a browser's (inline CSS)
+    let writer = "<html><body lang=\"en-CA\"><h1 class=\"western\">Report</h1>\n<p>Plain, <b>bold</b> and <i>italic</i>\ntext.</p>\n<ul>\n\t<li><p>First</p></li>\n\t<li><p>Second</p></li>\n</ul></body></html>";
+    let frag = super::clip::html_frag(writer, Some("Report\nPlain, bold and italic text.\nFirst\nSecond"), &none).expect("Writer's HTML");
+    let mut ed = ed_with(&[("", ParaStyle::Body)]);
+    ed.paste_frag(&frag);
+    assert_eq!(texts(&ed), ["Report", "Plain, bold and italic text.", "First", "Second"]);
+    assert_eq!(styles(&ed), [ParaStyle::Title, ParaStyle::Body, ParaStyle::Bulleted, ParaStyle::Bulleted]);
+    assert!(ed.doc.paras[1].runs.iter().any(|r| r.fmt.bold) && ed.doc.paras[1].runs.iter().any(|r| r.fmt.italic));
+    let chrome = "<meta charset='utf-8'><span style=\"font-weight: 700;\">Bold</span><span style=\"font-weight: 400;\"> and plain</span>";
+    let frag = super::clip::html_frag(chrome, Some("Bold and plain"), &none).expect("inline CSS");
+    let mut ed = ed_with(&[("", ParaStyle::Body)]);
+    ed.paste_frag(&frag);
+    assert_eq!(texts(&ed), ["Bold and plain"]);
+    assert!(ed.doc.paras[0].runs.iter().any(|r| r.fmt.bold) && ed.doc.paras[0].runs.iter().any(|r| !r.fmt.bold));
+    // RTF (no HTML on the clipboard) is read through the same door
+    let from_rtf = kn_model::richtext::to_html(&kn_model::richtext::from_rtf(r"{\rtf1 Plain and {\b bold}\par}"));
+    let frag = super::clip::html_frag(&from_rtf, Some("Plain and bold"), &none).expect("RTF as HTML");
+    let mut ed = ed_with(&[("", ParaStyle::Body)]);
+    ed.paste_frag(&frag);
+    assert!(ed.doc.paras[0].runs.iter().any(|r| r.fmt.bold));
     // through paste_incoming, with Paste and Match Style: plain
     let mut ed = ed_with(&[("", ParaStyle::Body)]);
     ed.view.paste_match = true;

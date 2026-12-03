@@ -282,7 +282,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, cols: &Columns) {
             // the tracking separator: a double line at the columns' edge
             let x = cols.editor.min.x;
             for dx in [-1.5, 1.5] {
-                ui.painter().vline(x + dx, bar.min.y + 8.0..=bar.max.y - 8.0, Stroke::new(1.0, kn_ui::theme::gray(0x70)));
+                ui.painter().vline(x + dx, bar.min.y + 8.0..=bar.max.y - 8.0, Stroke::new(1.0, kn_ui::usertheme::color("separator", kn_ui::theme::gray(0x70))));
             }
         }
     }
@@ -387,7 +387,7 @@ fn lay_row(app: &mut App, ui: &mut egui::Ui, list: &[String], idx: &[usize], are
             if i < usize::MAX - 1 {
                 rects.push((i, r));
                 if customizing {
-                    ui.painter().rect_stroke(Rect::from_center_size(r.center(), vec2((r.width() - 12.0).max(24.0), 33.0)), 1.0, Stroke::new(1.0, kn_ui::theme::gray(0x80)), egui::StrokeKind::Inside);
+                    ui.painter().rect_stroke(Rect::from_center_size(r.center(), vec2((r.width() - 12.0).max(24.0), 33.0)), 1.0, Stroke::new(1.0, kn_ui::usertheme::color("control-border", kn_ui::theme::gray(0x80))), egui::StrokeKind::Inside);
                     if ui.interact(r, ui.id().with(("tb-space", i)), Sense::drag()).drag_started() {
                         *drag_start = Some(i);
                     }
@@ -425,7 +425,7 @@ fn lay_row(app: &mut App, ui: &mut egui::Ui, list: &[String], idx: &[usize], are
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, dd.label));
         let open = has_popup(&id) && egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
         // (Letters' cell: the hovered or pressed button a rounded grey under its glyph)
-        let bg = if (resp.hovered() && on) || open { kn_ui::theme::gray(0x48) } else { Color32::TRANSPARENT };
+        let bg = if (resp.hovered() && on) || open { kn_ui::usertheme::color("control-hover-bg", kn_ui::theme::gray(0x48)) } else { Color32::TRANSPARENT };
         let icon_r = Rect::from_center_size(r.center(), vec2(w.max(CAP_H - 4.0), CAP_H - 4.0));
         if bg != Color32::TRANSPARENT {
             if w == SOLO_W {
@@ -437,7 +437,7 @@ fn lay_row(app: &mut App, ui: &mut egui::Ui, list: &[String], idx: &[usize], are
                 ui.painter().rect_filled(icon_r.shrink(2.0), icon_r.height() / 2.0, bg);
             }
         }
-        let col = if on || customizing { kn_ui::theme::gray(0xee) } else { kn_ui::theme::gray(0x70) };
+        let col = kn_ui::usertheme::color("icon-color", if on || customizing { kn_ui::theme::gray(0xee) } else { kn_ui::theme::gray(0x70) });
         let sz = 22.0_f32.min(icon_r.height() - 8.0);
         draw(ui.painter(), Rect::from_center_size(r.center(), vec2(sz, sz)), dd.glyph, col);
         if resp.drag_started() {
@@ -463,7 +463,8 @@ fn lay_row(app: &mut App, ui: &mut egui::Ui, list: &[String], idx: &[usize], are
 /// The capsules behind the buttons: Letters' chrome::paint_capsules (liquid glass when on, the
 /// classic strip, Numbers' dark capsules, the light glass).
 fn paint_capsules(ui: &egui::Ui, idx: egui::layers::ShapeIdx, caps: &[Rect]) {
-    ui.painter().set(idx, egui::Shape::Vec(capsule_shapes(ui, caps)));
+    // (under Liquid Glass a press grows its capsule and lights it: kn_ui::press)
+    kn_ui::press::paint_capsules(ui, idx, caps, &|c| kn_ui::capsule::dark_rimmed(c, look::capsule_fill()));
 }
 
 /// (kn_ui::capsule, shared with the suite's apps: glass, classic, Notes' dark rimmed and light
@@ -604,7 +605,7 @@ pub fn drag_overlay(app: &mut App, ctx: &egui::Context) {
     };
     layer.circle_filled(p, 20.0, look::capsule_fill());
     layer.circle_stroke(p, 20.0, Stroke::new(1.0, look::capsule_rim()));
-    draw(&layer, Rect::from_center_size(p, vec2(22.0, 22.0)), glyph, kn_ui::theme::gray(0xee));
+    draw(&layer, Rect::from_center_size(p, vec2(22.0, 22.0)), glyph, kn_ui::usertheme::color("icon-color", kn_ui::theme::gray(0xee)));
     layer.text(p + vec2(0.0, 30.0), Align2::CENTER_CENTER, text, look::regular(11.0), look::text());
     if over && payload != Payload::Defaults {
         let x = app.tb.rects.iter().find(|(i, _)| *i == slot).map(|(_, r)| r.min.x).unwrap_or(app.tb.bar.max.x - 4.0);
@@ -664,11 +665,11 @@ pub fn sheet(app: &mut App, ctx: &egui::Context) {
     let top = pos2(screen.center().x - w / 2.0, bar.max.y + 2.0);
     let light = kn_ui::theme::is_light();
     egui::Area::new(egui::Id::new("customize-toolbar")).order(egui::Order::Foreground).fixed_pos(top).show(ctx, |ui| {
-        let fill = if light { Color32::from_rgb(0xf7, 0xf7, 0xf6) } else { Color32::from_gray(0x2a) };
+        let fill = kn_ui::usertheme::color("panel-bg", if light { Color32::from_rgb(0xf7, 0xf7, 0xf6) } else { Color32::from_gray(0x2a) });
         egui::Frame::new()
             .fill(fill)
             .corner_radius(14)
-            .stroke(Stroke::new(1.0, if light { Color32::from_black_alpha(30) } else { Color32::from_gray(0x44) }))
+            .stroke(Stroke::new(1.0, kn_ui::usertheme::color("control-border", if light { Color32::from_black_alpha(30) } else { Color32::from_gray(0x44) })))
             .shadow(egui::Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(if light { 50 } else { 120 }) })
             .inner_margin(egui::Margin { left: 26, right: 26, top: 18, bottom: 16 })
             .show(ui, |ui| {
@@ -684,14 +685,15 @@ pub fn sheet(app: &mut App, ctx: &egui::Context) {
                         let used = !is_space(dd.id) && in_bar.iter().any(|x| x == dd.id);
                         let p = ui.painter();
                         let ic = pos2(r.center().x, r.min.y + 18.0);
-                        let col = if used { kn_ui::theme::gray(0xee).gamma_multiply(0.35) } else { kn_ui::theme::gray(0xee) };
+                        let icon = kn_ui::usertheme::color("icon-color", kn_ui::theme::gray(0xee));
+                        let col = if used { icon.gamma_multiply(0.35) } else { icon };
                         match dd.id {
                             SPACE => {
-                                p.rect_stroke(Rect::from_center_size(ic, vec2(28.0, 28.0)), 1.0, Stroke::new(1.0, kn_ui::theme::gray(0x80)), egui::StrokeKind::Inside);
+                                p.rect_stroke(Rect::from_center_size(ic, vec2(28.0, 28.0)), 1.0, Stroke::new(1.0, kn_ui::usertheme::color("control-border", kn_ui::theme::gray(0x80))), egui::StrokeKind::Inside);
                             }
                             FLEX => {
-                                p.rect_stroke(Rect::from_center_size(ic, vec2(28.0, 28.0)), 1.0, Stroke::new(1.0, kn_ui::theme::gray(0x80)), egui::StrokeKind::Inside);
-                                p.text(ic, Align2::CENTER_CENTER, "←···→", look::regular(7.0), kn_ui::theme::gray(0xa0));
+                                p.rect_stroke(Rect::from_center_size(ic, vec2(28.0, 28.0)), 1.0, Stroke::new(1.0, kn_ui::usertheme::color("control-border", kn_ui::theme::gray(0x80))), egui::StrokeKind::Inside);
+                                p.text(ic, Align2::CENTER_CENTER, "←···→", look::regular(7.0), kn_ui::usertheme::color("text-dim", kn_ui::theme::gray(0xa0)));
                             }
                             SEARCH => {
                                 let b = Rect::from_center_size(ic, vec2(108.0, 33.0));
@@ -721,7 +723,7 @@ pub fn sheet(app: &mut App, ctx: &egui::Context) {
                 // the default set as one strip
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 70.0), Sense::drag());
                 let p = ui.painter();
-                p.rect_filled(r, 10.0, if light { Color32::from_rgb(0xf0, 0xf0, 0xef) } else { Color32::from_gray(0x33) });
+                p.rect_filled(r, 10.0, kn_ui::usertheme::color("control-bg", if light { Color32::from_rgb(0xf0, 0xf0, 0xef) } else { Color32::from_gray(0x33) }));
                 let mut x = r.min.x + 16.0;
                 let c = |x: f32| pos2(x, r.min.y + 26.0);
                 let lab = |x: f32, t: &str| {
@@ -730,7 +732,7 @@ pub fn sheet(app: &mut App, ctx: &egui::Context) {
                 let button = |x: f32, g: Glyph| {
                     p.circle_filled(c(x), 16.5, look::capsule_fill());
                     p.circle_stroke(c(x), 16.5, Stroke::new(1.0, look::capsule_rim()));
-                    draw(p, Rect::from_center_size(c(x), vec2(22.0, 22.0)), g, kn_ui::theme::gray(0xee));
+                    draw(p, Rect::from_center_size(c(x), vec2(22.0, 22.0)), g, kn_ui::usertheme::color("icon-color", kn_ui::theme::gray(0xee)));
                 };
                 for id in DEFAULT_STRIP {
                     match *id {
@@ -740,11 +742,11 @@ pub fn sheet(app: &mut App, ctx: &egui::Context) {
                             x += 140.0;
                         }
                         TRACK => {
-                            p.vline(x, r.min.y + 16.0..=r.min.y + 40.0, Stroke::new(1.0, kn_ui::theme::gray(0x80)));
+                            p.vline(x, r.min.y + 16.0..=r.min.y + 40.0, Stroke::new(1.0, kn_ui::usertheme::color("control-border", kn_ui::theme::gray(0x80))));
                             x += 20.0;
                         }
                         FLEX => {
-                            p.rect_stroke(Rect::from_center_size(c(x + 36.0), vec2(28.0, 28.0)), 1.0, Stroke::new(1.0, kn_ui::theme::gray(0x80)), egui::StrokeKind::Inside);
+                            p.rect_stroke(Rect::from_center_size(c(x + 36.0), vec2(28.0, 28.0)), 1.0, Stroke::new(1.0, kn_ui::usertheme::color("control-border", kn_ui::theme::gray(0x80))), egui::StrokeKind::Inside);
                             lab(x + 36.0, "Flexible Space");
                             x += 80.0;
                         }
@@ -756,7 +758,7 @@ pub fn sheet(app: &mut App, ctx: &egui::Context) {
                             let b = Rect::from_min_size(pos2(x, r.min.y + 9.0), vec2((r.max.x - x - 12.0).clamp(80.0, 108.0), 33.0));
                             p.rect_filled(b, 16.5, look::capsule_fill());
                             p.rect_stroke(b, 16.5, Stroke::new(1.0, look::capsule_rim()), egui::StrokeKind::Inside);
-                            draw(p, Rect::from_center_size(pos2(b.min.x + 16.0, b.center().y), vec2(18.0, 18.0)), Glyph::Search, kn_ui::theme::gray(0xee));
+                            draw(p, Rect::from_center_size(pos2(b.min.x + 16.0, b.center().y), vec2(18.0, 18.0)), Glyph::Search, kn_ui::usertheme::color("icon-color", kn_ui::theme::gray(0xee)));
                             p.text(pos2(b.min.x + 30.0, b.center().y), Align2::LEFT_CENTER, "Search", look::bold(12.0), look::text());
                             lab(b.center().x, "Search");
                         }

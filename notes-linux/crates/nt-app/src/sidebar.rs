@@ -79,7 +79,16 @@ fn lines(app: &App) -> Vec<Line> {
 
 pub fn show(app: &mut App, ui: &mut egui::Ui, top_pad: f32) {
     let full = ui.max_rect();
-    ui.painter().rect_filled(full, egui::CornerRadius { sw: app.corner.round() as u8, ..Default::default() }, look::sidebar_bg());
+    let corner = egui::CornerRadius { sw: app.corner.round() as u8, ..Default::default() };
+    if kn_ui::glass::translucent_panes() {
+        // (Settings > Translucent panes: the frosted backdrop, the system's blur on Windows /
+        // macOS, the blurred wallpaper elsewhere, under the sidebar's grey at part strength)
+        let mut pane = ui.new_child(egui::UiBuilder::new().max_rect(full).id_salt("sidebar-frost"));
+        pane.set_clip_rect(full.intersect(ui.clip_rect()));
+        kn_ui::glass::pane_background_rounded(&pane, look::sidebar_bg(), corner);
+    } else {
+        ui.painter().rect_filled(full, corner, look::sidebar_bg());
+    }
     // (the rows' view runs up behind the toolbar's strip, their content starting below it: they
     // scroll on under the strip, where its feathered blur thins to them)
     let area = full;
@@ -96,6 +105,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, top_pad: f32) {
     let mut sc = std::mem::take(&mut app.sidebar_scroll);
     // (each row as drawn, and whether it's the selected one: what the toolbar's strip blurs)
     let mut drawn: Vec<(Rect, bool)> = Vec::new();
+    // (what each row draws, as boxes in their colours: the icon, the name as wide as it is, the
+    // count, a heading's text; the strip blurs these)
+    let mut marks: Vec<(Rect, Color32)> = Vec::new();
     crate::app::scroll_area(&mut sc, &mut child, "sidebar", |ui| {
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
         let w = area.width();
@@ -126,7 +138,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, top_pad: f32) {
                     }
                     let p = ui.painter();
                     let cy = r.center().y - 2.0;
-                    p.text(pos2(r.min.x + 16.0, cy), Align2::LEFT_CENTER, text, look::bold(11.0), look::section_text());
+                    let tr = p.text(pos2(r.min.x + 16.0, cy), Align2::LEFT_CENTER, text, look::bold(11.0), look::section_text());
+                    marks.push((Rect::from_center_size(tr.center(), vec2(tr.width(), 6.0)), look::section_text()));
                     if resp.hovered() {
                         let g = if app.collapsed.contains(key) { Glyph::ChevronRight } else { Glyph::ChevronDown };
                         draw(p, Rect::from_center_size(pos2(r.max.x - 22.0, cy), vec2(11.0, 11.0)), g, look::section_text());
@@ -186,6 +199,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, top_pad: f32) {
                     }
                     let ic = pos2(r.min.x + 34.0 + 11.0 * d, cy);
                     draw(&p, Rect::from_center_size(ic, vec2(19.5, 19.5)), *glyph, look::folder_icon());
+                    marks.push((Rect::from_center_size(ic, vec2(16.0, 12.0)), look::folder_icon()));
                     let name_font = if selected { look::semibold(13.0) } else { look::regular(13.0) };
                     let tx = ic.x + 15.5;
                     let cw = if app.show_counts { 34.0 } else { 0.0 };
@@ -217,11 +231,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, top_pad: f32) {
                         let g = p.layout_no_wrap(name.clone(), name_font.clone(), look::text());
                         let shown = if g.size().x > room { elide(&p, name, name_font.clone(), room) } else { name.clone() };
                         // (emoji in colour at every weight, selected or not)
-                        let g = crate::list::emoji_galley(&p, &shown, name_font, if kn_ui::theme::is_light() { egui::Color32::BLACK } else { look::text() });
+                        let g = crate::list::emoji_galley(&p, &shown, name_font, kn_ui::usertheme::color("text", if kn_ui::theme::is_light() { egui::Color32::BLACK } else { look::text() }));
+                        // (its x-height band, as wide as the name: what a blur of the words looks like)
+                        marks.push((Rect::from_min_size(pos2(tx, cy - 3.5), vec2(g.size().x, 7.0)), look::text()));
                         p.galley(pos2(tx, cy - g.size().y / 2.0), g, look::text());
                     }
                     if app.show_counts {
-                        p.text(pos2(r.max.x - 19.0, cy), Align2::RIGHT_CENTER, count.to_string(), look::regular(13.0), look::count_text());
+                        let cr = p.text(pos2(r.max.x - 19.0, cy), Align2::RIGHT_CENTER, count.to_string(), look::regular(13.0), look::count_text());
+                        marks.push((Rect::from_center_size(cr.center(), vec2(cr.width(), 7.0)), look::count_text()));
                     }
                     if resp.clicked() {
                         go = Some(place.clone());
@@ -269,7 +286,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, top_pad: f32) {
                         let (included, excluded) = (sel.included.iter().any(|x| x.eq_ignore_ascii_case(&t)), sel.excluded.iter().any(|x| x.eq_ignore_ascii_case(&t)));
                         let on = if t.is_empty() { current.as_ref().is_some_and(|s| s.is_empty()) } else { included };
                         let resp = ui.interact(r, ui.id().with(("tag", &t)), Sense::click());
-                        let fill = if on { look::accent() } else if kn_ui::theme::is_light() { egui::Color32::from_black_alpha(if resp.hovered() { 24 } else { 14 }) } else { egui::Color32::from_white_alpha(if resp.hovered() { 30 } else { 18 }) };
+                        let fill = if on { look::accent() } else { kn_ui::usertheme::color(if resp.hovered() { "control-hover-bg" } else { "control-bg" }, if kn_ui::theme::is_light() { egui::Color32::from_black_alpha(if resp.hovered() { 24 } else { 14 }) } else { egui::Color32::from_white_alpha(if resp.hovered() { 30 } else { 18 }) }) };
                         p.rect_filled(r, r.height() / 2.0, fill);
                         let col = if on { look::on_accent() } else { look::text() };
                         match (!t.is_empty()).then(|| crate::tagcolor::of(&t)).flatten() {
@@ -371,7 +388,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, top_pad: f32) {
             }
         }
     });
-    strip_material(ui, strip, &drawn, sc.offset > 0.5, focused);
+    strip_material(ui, strip, &drawn, &marks, sc.offset > 0.5, focused);
     app.sidebar_scroll = sc;
     if let Some(k) = toggle {
         if !app.collapsed.remove(&k) {
@@ -420,7 +437,7 @@ fn folder_menu(app: &App, ui: &mut egui::Ui, place: &Place, folder: Option<&str>
 /// so it goes from strongly blurred to sharp with no line. Each row's highlight, icon and name
 /// are Gaussian blurs of their shapes (the sidebar has no picture to blur). The strip takes the
 /// clicks, so nothing under the toolbar is clicked.
-fn strip_material(ui: &egui::Ui, strip: Rect, drawn: &[(Rect, bool)], scrolled: bool, focused: bool) {
+fn strip_material(ui: &egui::Ui, strip: Rect, drawn: &[(Rect, bool)], marks: &[(Rect, Color32)], scrolled: bool, focused: bool) {
     if strip.height() <= 0.0 {
         return;
     }
@@ -438,8 +455,23 @@ fn strip_material(ui: &egui::Ui, strip: Rect, drawn: &[(Rect, bool)], scrolled: 
         let t = (((y - strip.min.y) / strip.height() - 0.3) / 0.7).clamp(0.0, 1.0);
         1.0 - t * t * (3.0 - 2.0 * t)
     };
+    // translucent panes: the strip is the pane's own frosted material, fading out the same way
+    // (in slices); at rest nothing is under it, so nothing is drawn: the pane shows through as it
+    // does everywhere else, the same before and after scrolling
+    if kn_ui::glass::translucent_panes() {
+        if scrolled {
+            let n = 24;
+            let frost = 1.0;
+            for k in 0..n {
+                let y0 = strip.min.y + strip.height() * k as f32 / n as f32;
+                let y1 = strip.min.y + strip.height() * (k + 1) as f32 / n as f32;
+                let slice = Rect::from_min_max(pos2(strip.min.x, y0), pos2(strip.max.x, y1));
+                kn_ui::glass::pane_background_in(ui.ctx(), &p, slice, look::sidebar_bg(), egui::CornerRadius::ZERO, mask((y0 + y1) / 2.0) * frost);
+            }
+        }
+    }
     // (at rest nothing is under it: just the sidebar's grey, which is what's there anyway)
-    let bg = look::sidebar_bg();
+    let bg = if kn_ui::glass::translucent_panes() { Color32::TRANSPARENT } else { look::sidebar_bg() };
     let mut fill = egui::Mesh::default();
     let rows = 24;
     for k in 0..=rows {
@@ -457,19 +489,17 @@ fn strip_material(ui: &egui::Ui, strip: Rect, drawn: &[(Rect, bool)], scrolled: 
     if !scrolled {
         return;
     }
-    let text = look::text().gamma_multiply(0.30);
-    for (row, selected) in drawn.iter().filter(|(r, _)| r.intersects(strip)) {
-        // (the blur thins the lower the row is: strongest at the top, slight at the foot)
-        let k = ((strip.max.y - row.center().y) / strip.height()).clamp(0.0, 1.0);
-        let sigma = 2.0 + 10.0 * k;
-        let blur = |r: Rect, col: Color32| egui::Shape::mesh(crate::list::gaussian_rect_masked(r, sigma, col, strip, &mask));
-        if *selected {
-            p.add(blur(*row, look::sidebar_selection(focused)));
-        }
-        let icon = Rect::from_center_size(pos2(row.min.x + 24.0, row.center().y), vec2(17.0, 14.0));
-        p.add(blur(icon, look::folder_icon().gamma_multiply(0.8)));
-        let name = Rect::from_min_max(pos2(icon.max.x + 7.0, row.center().y - 5.0), pos2((icon.max.x + 7.0 + row.width() * 0.45).min(row.max.x - 40.0), row.center().y + 5.0));
-        p.add(blur(name, text));
+    // each row's selection, then what it draws, as soft blobs of their own colours and sizes:
+    // blurrier the higher they are, thinning to nothing at the strip's foot. Light, as a blur
+    // spreads a glyph's ink thin (a word's band ~22 % of its colour), so no dark bars
+    let sigma_at = |y: f32| 2.0 + 7.0 * ((strip.max.y - y) / strip.height()).clamp(0.0, 1.0);
+    for (row, selected) in drawn.iter().filter(|(r, s)| *s && r.intersects(strip)) {
+        let _ = selected;
+        p.add(egui::Shape::mesh(crate::list::gaussian_rect_masked(*row, sigma_at(row.center().y), look::sidebar_selection(focused), strip, &mask)));
+    }
+    for (r, col) in marks.iter().filter(|(r, _)| r.expand(14.0).intersects(strip)) {
+        let ink = if col.r().abs_diff(col.g()) > 30 || col.g().abs_diff(col.b()) > 30 { 0.45 } else { 0.22 };
+        p.add(egui::Shape::mesh(crate::list::gaussian_rect_masked(*r, sigma_at(r.center().y), col.gamma_multiply(ink), strip, &mask)));
     }
     crate::list::dither(ui.ctx(), &p, strip);
 }
@@ -490,3 +520,4 @@ fn is_within(app: &App, f: &str, ancestor: &str) -> bool {
     }
     false
 }
+

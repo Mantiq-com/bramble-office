@@ -160,6 +160,7 @@ pub fn handle_events(app: &mut App, ctx: &egui::Context, tl: Option<&TextLayout>
         ed.anchor = ed.anchor.min(text.len());
         let (a, b) = ed.sel();
         let mut replace: Option<(usize, usize, String)> = None;
+        let mut rich = None;
         // a word just ended (space, return, punctuation): Smart Web and Email Links
         let mut word_ended = false;
         match ev {
@@ -173,7 +174,12 @@ pub fn handle_events(app: &mut App, ctx: &egui::Context, tl: Option<&TextLayout>
                     None => replace = Some((a - back, b, ins)),
                 }
             }
-            Event::Paste(t) => replace = Some((a, b, t.replace("\r\n", "\n").replace('\r', "\n"))),
+            // text copied with its formatting in another app keeps its emphasis and lists
+            // (Paste and Match Style: plain, in the look of the text here)
+            Event::Paste(t) => match kn_ui::clipboard::rich(&t) {
+                Some(paras) => rich = Some((a, b, paras)),
+                None => replace = Some((a, b, t.replace("\r\n", "\n").replace('\r', "\n"))),
+            },
             Event::Copy => {
                 if a < b {
                     ctx.copy_text(text[a..b].to_string());
@@ -285,6 +291,16 @@ pub fn handle_events(app: &mut App, ctx: &egui::Context, tl: Option<&TextLayout>
                 }
             }
             _ => {}
+        }
+        if let Some((s, e, paras)) = rich {
+            let Some(doc) = app.wb.as_mut().map(|w| &mut w.doc) else { return };
+            let n = doc.paste_rich(&mut app.hist, storage, s, e, &paras);
+            let ed = app.canvas.editing.as_mut().unwrap();
+            ed.cursor = s + n;
+            ed.anchor = ed.cursor;
+            ed.version += 1;
+            ed.blink = Instant::now();
+            changed(app);
         }
         if let Some((s, e, ins)) = replace {
             let Some(w) = app.wb.as_mut() else { return };

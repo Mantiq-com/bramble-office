@@ -198,7 +198,9 @@ fn word_substitutes(base: &str) -> &'static [&'static str] {
 fn word_stand_ins(base: &str) -> Option<&'static [&'static str]> {
     let b = base.to_ascii_lowercase().replace([' ', '-'], "");
     Some(match b.as_str() {
-        "helvetica" | "helveticaneue" | "arial" | "arialmt" | "sfprotext" | "sfprodisplay" | "systemfont" | "segoeui" | "tahoma" | "verdana" => &["Liberation Sans", "Arimo"],
+        "helvetica" | "helveticaneue" | "arial" | "arialmt" | "sfprotext" | "sfprodisplay" | "systemfont" | "verdana" => &["Liberation Sans", "Arimo"],
+        // (probed with OnlyOffice's converter: Tahoma and Segoe UI come out as DejaVu Sans)
+        "tahoma" | "segoeui" => &["DejaVu Sans", "Liberation Sans", "Arimo"],
         "timesnewroman" | "timesnewromanps" | "timesnewromanpsmt" | "times" | "timesroman" => &["Liberation Serif", "Tinos"],
         "couriernew" | "courier" | "couriernewps" | "couriernewpsmt" => &["Liberation Mono", "Cousine"],
         "calibri" => &["Carlito"],
@@ -782,6 +784,9 @@ mod stand_in_tests {
         f.word = true;
         if !f.is_installed("HelveticaNeue") {
             assert_eq!(f.choose("HelveticaNeue", false, false).family, "Liberation Sans");
+        }
+        if !f.is_installed("Tahoma") && f.has_family("DejaVu Sans") {
+            assert_eq!(f.choose("Tahoma", false, false).family, "DejaVu Sans");
         }
     }
 

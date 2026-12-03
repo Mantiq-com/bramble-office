@@ -53,7 +53,7 @@ To remove them, run `curl -fsSL https://raw.githubusercontent.com/bramble-apps/b
 | **Linux** Flatpak bundles (x86_64): one file per app, sandboxed | [![Keydeck Flatpak](https://img.shields.io/badge/Keydeck-Flatpak-c2306a?style=for-the-badge&logo=flatpak&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Keydeck-x86_64.flatpak) [![Values Flatpak](https://img.shields.io/badge/Values-Flatpak-8e3a8a?style=for-the-badge&logo=flatpak&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Values-x86_64.flatpak) [![Letters Flatpak](https://img.shields.io/badge/Letters-Flatpak-5a7f3c?style=for-the-badge&logo=flatpak&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Letters-x86_64.flatpak) [![Bramble Notes Flatpak](https://img.shields.io/badge/Notes-Flatpak-c99a06?style=for-the-badge&logo=flatpak&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Bramble-Notes-x86_64.flatpak) |
 | **Android** 8+, tablets and phones (64-bit ARM): one app each. *Beta* | [![Keydeck for Android](https://img.shields.io/badge/Keydeck-Android-c2306a?style=for-the-badge&logo=android&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Keydeck-android.apk) [![Values for Android](https://img.shields.io/badge/Values-Android-8e3a8a?style=for-the-badge&logo=android&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Values-android.apk) [![Letters for Android](https://img.shields.io/badge/Letters-Android-5a7f3c?style=for-the-badge&logo=android&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Letters-android.apk) [![Bramble Notes for Android](https://img.shields.io/badge/Notes-Android-c99a06?style=for-the-badge&logo=android&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Bramble-Notes-android.apk) |
 | **Android** with [Obtainium](https://github.com/ImranR98/Obtainium): installs from these releases and keeps the apps up to date | [<img src="https://bramble-apps.github.io/img/badge-obtainium.png" alt="Get it on Obtainium" height="40">](https://bramble-apps.github.io/obtainium.html?app=all) [Keydeck](https://bramble-apps.github.io/obtainium.html?app=keydeck) · [Values](https://bramble-apps.github.io/obtainium.html?app=values) · [Letters](https://bramble-apps.github.io/obtainium.html?app=letters) · [Notes](https://bramble-apps.github.io/obtainium.html?app=notes) |
-| **Web (Browser / WebAssembly)**: static bundles for Keydeck, Values and Letters | [![Keydeck Web](https://img.shields.io/badge/Keydeck-WebAssembly-c2306a?style=for-the-badge&logo=webassembly&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Keydeck-web.zip) [![Values Web](https://img.shields.io/badge/Values-WebAssembly-8e3a8a?style=for-the-badge&logo=webassembly&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Values-web.zip) [![Letters Web](https://img.shields.io/badge/Letters-WebAssembly-5a7f3c?style=for-the-badge&logo=webassembly&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Letters-web.zip) |
+| **Web (Browser / WebAssembly)**: static bundles for Keydeck, Values and Letters | [Published browser bundles](https://github.com/Mantiq-com/bramble-office/releases/tag/host-bridge-2) |
 | **Linux**, all four apps in one archive (x86_64) | [![Download for Linux](https://img.shields.io/badge/Linux-.tar.gz-333333?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Bramble-Office-linux-x86_64.tar.gz) |
 
 Free and open source (GPL-3.0). No account, no subscription, no tracking.
@@ -185,11 +185,22 @@ available on Android.
 
 ### Web (WebAssembly)
 
+The web fork tracks stable releases of upstream Bramble Office. The selected
+upstream revision is [v0.6.2](https://github.com/bramble-apps/bramble-office/releases/tag/v0.6.2)
+at `7629793b6244e19429253807447d535bb1265c03`, retrieved on 2026-12-03.
+Upstream distributes native and Android applications, not the three browser
+bundles. The fork retains the WebAssembly runtime, in-memory file operations,
+parent bridge, blank iWork templates and archive packaging. The new upstream
+synced-folder feature is enabled on native targets only; hosted browser files
+continue to use the parent file exchange rather than local or remote sync.
+To replace this fork, upstream must provide the browser bundles and the
+same-origin file, command and preview behavior.
+
 Keydeck, Values and Letters can run directly in modern desktop and mobile browsers (WebGPU or WebGL2) as
 pure static sites — no server-side backend or special `Cross-Origin-Opener-Policy` / `Cross-Origin-Embedder-Policy`
 headers are required. Everything stays client-side in your browser.
 
-Download `Keydeck-web.zip`, `Values-web.zip`, `Letters-web.zip` (or `Bramble-Office-web.tar.gz`), unpack it,
+Download a published browser bundle or build `Keydeck-web.zip`, `Values-web.zip`, `Letters-web.zip` (or `Bramble-Office-web.tar.gz`), unpack it,
 and serve the folder with any static HTTP server (for example `python3 -m http.server 8080`). To keep initial
 downloads fast, metric-matched Apple stand-in fonts (`fonts/matched/`) and Keydeck's extra themes (`themes/`)
 are served alongside the `.wasm` bundle and fetched lazily on demand.
@@ -217,7 +228,7 @@ messages using each app's prefix (`keydeck`, `values`, or `letters`):
 | host → iframe | `<app>:request` | `{ id, method, params }` — control-protocol calls (`engine.execute`, `engine.commands`, `document.inspect`) |
 | iframe → host | `<app>:response` | `{ id, reply: { ok: true, result } \| { ok: false, error, commandRejected } }` — reply to `<app>:request` |
 
-Supported `engine.execute` commands: `file.save` (`{ path?, keepSource? }`), `file.saveAs` (`{ path, keepSource? }`, supporting native `.key`/`.pptx`/`.numbers`/`.xlsx`/`.pages`/`.docx` plus PDF and document exports), `file.info`, and `ui.hostTheme` (`{ appearance: "light" | "dark" | "system" }` for session-only appearance). When a save command succeeds, `<app>:save` is always posted before `<app>:response`.
+Supported `engine.execute` commands: `file.new` (`{ template? }`), `file.save` (`{ path?, keepSource? }`), `file.saveAs` (`{ path, keepSource? }`, supporting native `.key`/`.pptx`/`.numbers`/`.xlsx`/`.pages`/`.docx` plus PDF and document exports), `file.info`, and `ui.hostTheme` (`{ appearance: "light" | "dark" | "system" }` for session-only appearance). When a save command succeeds, `<app>:save` is always posted before `<app>:response`.
 
 **Browser limitations:** Features that rely on external desktop programs or local networking are desktop-only
 (movie/GIF export via `ffmpeg`, audio/screen recording, `yt-dlp` web video fetching, `pdflatex` equations in

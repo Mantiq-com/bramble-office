@@ -1533,12 +1533,23 @@ pub fn run(app: &mut App, ctx: &egui::Context, name: &str) {
             }
         }
         // while typing, the menu pastes the clipboard's text into the text (in the text's own style)
-        "Paste" | "Paste and Match Style" | "Paste and Preserve Style" if app.canvas.editing.is_some() => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
+        "Paste" | "Paste and Match Style" | "Paste and Preserve Style" if app.canvas.editing.is_some() => {
+            // (Match Style: the text alone, in the look of the text it lands in)
+            if name == "Paste and Match Style" {
+                kn_ui::clipboard::match_style_next();
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste)
+        }
         // Keydeck's copied objects; else the system clipboard (a table copied in a suite app:
         // into the cells or a new table; text: into the cells or a text box)
         "Paste" | "Paste and Match Style" | "Paste and Preserve Style" if app.clip.is_none() => {
             if let Some(t) = kn_ui::clipboard::text() {
+                if name == "Paste and Match Style" {
+                    kn_ui::clipboard::match_style_next();
+                }
                 crate::tableops::paste_text(app, &t);
+                // (a paste that read no rich text leaves the request unanswered)
+                kn_ui::clipboard::take_match_style();
             }
         }
         "Paste" | "Paste and Match Style" | "Paste and Preserve Style" => crate::editing::paste(app, "Paste"),

@@ -108,6 +108,16 @@ pub fn open_url(url: &str) {
     }
 }
 
+/// The app's synced folder on Android (Settings > Sync): kn_sync::app_call for this app's folder
+/// alone, `method` with `args` (JSON), the answer as JSON. Holds no document, so a worker thread
+/// may call it (a sync) while the window works.
+#[unsafe(no_mangle)]
+pub extern "C" fn lt_sync(method: *const c_char, args: *const c_char) -> *mut c_char {
+    let (m, a) = (arg(method), serde_json::from_str::<Value>(&arg(args)).unwrap_or(Value::Null));
+    let r = std::panic::catch_unwind(|| kn_ui::sync::kn_sync::app_call("Letters", &m, &a)).unwrap_or_else(|_| json!({ "ok": false, "error": "internal error" }));
+    out(r.to_string())
+}
+
 /// The Content Hub's catalogue, searches and downloads (kn_ui contenthub::api). Holds no
 /// document, so a worker thread may call it while the window works: "catalog", "lib" (an
 /// index), "libSearch" / "query" (what's typed), "search" ({words, offset}), "thumb" (a url:
@@ -540,6 +550,16 @@ pub extern "C" fn lt_paste(text: *const c_char) {
     with(|h| keyboard(h, vec![Event::Paste(t)], false))
 }
 
+/// Pasted text with the HTML the system clipboard holds beside it (a page or a document copied
+/// with its formatting: Android's ClipboardManager), as Edit > Paste: its bold, italic, lists…
+/// come along, as on the desktop.  An empty `html` pastes the text alone.
+#[unsafe(no_mangle)]
+pub extern "C" fn lt_paste_html(text: *const c_char, html: *const c_char) {
+    kn_ui::clipboard::set_hosted_html(Some(arg(html)));
+    lt_paste(text);
+    kn_ui::clipboard::set_hosted_html(None);
+}
+
 /// Text the last commands copied (Copy, Cut), once; null if none.
 #[unsafe(no_mangle)]
 pub extern "C" fn lt_copied() -> *mut c_char {
@@ -587,6 +607,8 @@ pub extern "C" fn lt_status() -> *mut c_char {
         Some(json!({
             "title": a.title(),
             "edited": a.doc().is_some_and(|d| d.dirty),
+            // the file Save writes (Word mode: its .docx; null: not saved yet, or imported)
+            "path": a.word.as_ref().map(|w| w.path.clone()).or_else(|| a.wb.as_ref().and_then(|w| w.doc.path.clone())).map(|p| p.to_string_lossy().into_owned()),
             "message": a.message.as_ref().map(|m| m.0.clone()),
             "canUndo": a.hist.can_undo(),
             "canRedo": a.hist.can_redo(),
@@ -689,6 +711,8 @@ pub extern "C" fn lt_chrome() -> *mut c_char {
             "translucent": a.look.translucent_panes,
             "classic": a.look.classic_look,
             "toolbarBackground": a.look.toolbar_background.key(),
+            // a custom theme's icons, toolbar buttons and page edge (Android draws its own)
+            "theme": kn_ui::usertheme::front_end(),
             "uiScale": a.settings.ui_scale,
             "uiLayout": a.settings.ui_layout,
             "android": cfg!(target_os = "android"),

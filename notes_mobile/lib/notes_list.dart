@@ -345,7 +345,7 @@ class _NotesListViewState extends State<NotesListView> {
     String names(Set<String> keys) => [for (final k in keys) '#${tags.firstWhere((t) => t.toLowerCase() == k, orElse: () => k)}'].join(' ');
     final caption = inc.isEmpty
         ? (exc.isEmpty ? 'Showing notes with any tag.' : 'Showing tagged notes without ${names(exc)}.')
-        : 'Show notes that match ${inc.length > 1 ? (w.all ? 'all' : 'any') + ' of the selected tags' : 'the selected tag'}: ${names(inc)}.${exc.isEmpty ? '' : ' Leaving out ${names(exc)}.'}';
+        : 'Show notes that match ${inc.length > 1 ? '${w.all ? 'all' : 'any'} of the selected tags' : 'the selected tag'}: ${names(inc)}.${exc.isEmpty ? '' : ' Leaving out ${names(exc)}.'}';
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
       child: Column(
@@ -884,10 +884,11 @@ void viewAttachments(BuildContext context, AppState s, List<NoteMeta> notes, voi
     title: 'Attachments',
     builder: (ctx) {
       final p = Palette.of(ctx);
-      if (withPics.isEmpty)
+      if (withPics.isEmpty) {
         return Center(
           child: Text('No Attachments', style: Type.text(20, p.secondary, weight: FontWeight.w600)),
         );
+      }
       return GridView.builder(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 130, mainAxisSpacing: 8, crossAxisSpacing: 8),

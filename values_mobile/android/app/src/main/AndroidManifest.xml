@@ -8,7 +8,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:taskAffinity=""
             android:theme="@style/LaunchTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
@@ -22,9 +22,118 @@
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
               />
+            <!-- (a document's address isn't a page of the app: DocumentFiles takes it) -->
+            <meta-data android:name="flutter_deeplinking_enabled" android:value="false" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <!-- Open with / Always: Excel (.xlsx, .xlsm), Numbers, CSV and TSV from other apps (DocumentFiles.kt);
+                 one task, so a document handed over reaches the running app (onNewIntent) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+                <data android:mimeType="application/vnd.ms-excel.sheet.macroEnabled.12" />
+                <data android:mimeType="application/vnd.apple.numbers" />
+                <data android:mimeType="application/x-iwork-numbers-sffnumbers" />
+                <data android:mimeType="text/csv" />
+                <data android:mimeType="text/comma-separated-values" />
+                <data android:mimeType="text/tab-separated-values" />
+            </intent-filter>
+            <!-- the ones Save writes back to -->
+            <intent-filter>
+                <action android:name="android.intent.action.EDIT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+                <data android:mimeType="application/vnd.apple.numbers" />
+                <data android:mimeType="application/x-iwork-numbers-sffnumbers" />
+            </intent-filter>
+            <!-- by name, for providers that call them application/octet-stream or zip (the dots in a path: a pattern per count) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.xlsx" />
+                <data android:pathPattern=".*\\..*\\.xlsx" />
+                <data android:pathPattern=".*\\..*\\..*\\.xlsx" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.xlsx" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.xlsx" />
+                <data android:pathPattern=".*\\.xlsm" />
+                <data android:pathPattern=".*\\..*\\.xlsm" />
+                <data android:pathPattern=".*\\..*\\..*\\.xlsm" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.xlsm" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.xlsm" />
+                <data android:pathPattern=".*\\.numbers" />
+                <data android:pathPattern=".*\\..*\\.numbers" />
+                <data android:pathPattern=".*\\..*\\..*\\.numbers" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.numbers" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.numbers" />
+                <data android:pathPattern=".*\\.csv" />
+                <data android:pathPattern=".*\\..*\\.csv" />
+                <data android:pathPattern=".*\\..*\\..*\\.csv" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.csv" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.csv" />
+                <data android:pathPattern=".*\\.tsv" />
+                <data android:pathPattern=".*\\..*\\.tsv" />
+                <data android:pathPattern=".*\\..*\\..*\\.tsv" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.tsv" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.tsv" />
+            </intent-filter>
+            <!-- by name, for ones handed over without a type -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:pathPattern=".*\\.xlsx" />
+                <data android:pathPattern=".*\\..*\\.xlsx" />
+                <data android:pathPattern=".*\\..*\\..*\\.xlsx" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.xlsx" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.xlsx" />
+                <data android:pathPattern=".*\\.xlsm" />
+                <data android:pathPattern=".*\\..*\\.xlsm" />
+                <data android:pathPattern=".*\\..*\\..*\\.xlsm" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.xlsm" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.xlsm" />
+                <data android:pathPattern=".*\\.numbers" />
+                <data android:pathPattern=".*\\..*\\.numbers" />
+                <data android:pathPattern=".*\\..*\\..*\\.numbers" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.numbers" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.numbers" />
+                <data android:pathPattern=".*\\.csv" />
+                <data android:pathPattern=".*\\..*\\.csv" />
+                <data android:pathPattern=".*\\..*\\..*\\.csv" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.csv" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.csv" />
+                <data android:pathPattern=".*\\.tsv" />
+                <data android:pathPattern=".*\\..*\\.tsv" />
+                <data android:pathPattern=".*\\..*\\..*\\.tsv" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.tsv" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.tsv" />
+            </intent-filter>
+            <!-- Share: a copy, opened (never written back) -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+                <data android:mimeType="application/vnd.ms-excel.sheet.macroEnabled.12" />
+                <data android:mimeType="application/vnd.apple.numbers" />
+                <data android:mimeType="application/x-iwork-numbers-sffnumbers" />
+                <data android:mimeType="text/csv" />
+                <data android:mimeType="text/comma-separated-values" />
+                <data android:mimeType="text/tab-separated-values" />
             </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.

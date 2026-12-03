@@ -287,6 +287,23 @@ fn tab_widths(tb: &TextBox, p: &Paragraph, sh: &Shaped, tab_at: &[usize], width:
         .collect()
 }
 
+/// The Unicode character for one of OpenSymbol's private-use bullet shapes (the ones Word's
+/// Wingdings bullets become).
+pub fn open_symbol_unicode(ch: char) -> Option<char> {
+    Some(match ch {
+        '\u{E12C}' => '●',
+        '\u{E439}' => '■',
+        '\u{E43A}' => '□',
+        '\u{E441}' => '❖',
+        '\u{E442}' => '⬥',
+        '\u{E469}' => '○',
+        '\u{E46F}' => '▪',
+        '\u{E25F}' => '➢',
+        '\u{E330}' => '✓',
+        _ => return None,
+    })
+}
+
 fn shape_core(fonts: &mut Fonts, tb: &TextBox, pi: usize, width: Option<f32>, scale: f32, tab_track: Option<&[f32]>) -> Shaped {
     let p = &tb.paragraphs[pi];
     let mut tab_k = 0usize;
@@ -319,6 +336,9 @@ fn shape_core(fonts: &mut Fonts, tb: &TextBox, pi: usize, width: Option<f32>, sc
                 (Some(c), 0xF020..=0xF0FF) if !fonts.covers(&c.family, c.weight, c.italic, ch) => {
                     char::from_u32(ch as u32 - 0xF000).filter(|m| fonts.covers(&c.family, c.weight, c.italic, *m)).unwrap_or(ch)
                 }
+                // OpenSymbol's own bullet shapes (a Word Wingdings bullet as OnlyOffice draws
+                // it) without OpenSymbol: the Unicode shape
+                (Some(c), 0xE000..=0xE4FF) if !fonts.covers(&c.family, c.weight, c.italic, ch) => open_symbol_unicode(ch).unwrap_or(ch),
                 _ => ch,
             };
             // Word's small caps: only lower-case letters are drawn as smaller capitals, the rest

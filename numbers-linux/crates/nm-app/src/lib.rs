@@ -11,6 +11,7 @@ mod chartedit;
 mod chrome;
 mod clip;
 mod menus;
+mod multisel;
 mod editing;
 mod equation;
 mod fileops;
@@ -87,7 +88,7 @@ pub fn run() -> eframe::Result {
     kn_ui::windows_folders();
     kn_ui::update::init(kn_ui::update::AppInfo { name: "Values", version: env!("CARGO_PKG_VERSION"), bin: "values", appimage: "Values-x86_64.AppImage", mac_bundle: "Values.app" });
     nm_core::init();
-    let args: Vec<String> = std::env::args().collect();
+    let args: Vec<String> = kn_ui::args();
     // headless: numdeck --csv in.numbers out-folder   (one CSV per table)
     // numdeck --pdf in.numbers|in.xlsx out.pdf: print it (its print setup) to a PDF
     if args.get(1).map(String::as_str) == Some("--pdf") && args.len() == 4 {

@@ -132,7 +132,7 @@ pub fn comments_pane(app: &mut App, ui: &mut egui::Ui) {
                 (_, Some(ch)) => (ch.author.clone(), ch.color, format!("{} “{}”", if ch.deletion { "Deleted" } else { "Added" }, pg_core::text_plain(&ch.text).chars().take(60).collect::<String>())),
                 _ => continue,
             };
-            let fr = egui::Frame::new().fill(theme::gray(0x30)).corner_radius(8).inner_margin(8).show(ui, |ui| {
+            let fr = egui::Frame::new().fill(kn_ui::usertheme::color("panel-bg", theme::gray(0x30))).corner_radius(8).inner_margin(8).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), egui::Sense::hover());
@@ -221,7 +221,7 @@ pub fn word_count_pill(app: &mut App, ui: &egui::Ui, rect: Rect) {
     let g = ui.painter().layout_no_wrap(format!("{label}  ⇕"), egui::FontId::proportional(12.5), theme::TEXT());
     let r = Rect::from_center_size(pos2(rect.center().x, rect.max.y - 26.0), vec2(g.size().x + 28.0, 27.0));
     let resp = ui.interact(r, ui.scope_id().with("word-count"), egui::Sense::click());
-    ui.painter().rect_filled(r, 13.5, theme::gray(if resp.hovered() { 0x3a } else { 0x2c }).gamma_multiply(0.96));
+    ui.painter().rect_filled(r, 13.5, kn_ui::usertheme::color(if resp.hovered() { "control-hover-bg" } else { "control-bg" }, theme::gray(if resp.hovered() { 0x3a } else { 0x2c })).gamma_multiply(0.96));
     ui.painter().galley(r.center() - g.size() / 2.0, g, theme::TEXT());
     if resp.clicked() {
         app.word_count_mode = (app.word_count_mode + 1) % 5;

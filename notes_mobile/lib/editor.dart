@@ -293,7 +293,8 @@ class EditorViewState extends State<EditorView> with WidgetsBindingObserver {
     setState(() {});
   }
 
-  /// Writes what changed. Leaving a new note with nothing in it throws it away.
+  /// Writes what changed. Leaving a new note with nothing in it throws it away (the engine
+  /// checks it was made this session and never had content; any other note is never erased here).
   void saveNow({bool leaving = false, String? id}) {
     _saveTimer?.cancel();
     final nid = id ?? widget.id;
@@ -302,10 +303,12 @@ class EditorViewState extends State<EditorView> with WidgetsBindingObserver {
     if (leaving && empty && _adds.isEmpty) {
       final meta = s.lib.note(nid);
       if (meta != null && meta.title.isEmpty && meta.snippet.isEmpty && !meta.locked) {
-        s.call('erase', {'id': nid});
-        if (s.noteId == nid) s.noteId = null;
-        s.reload();
-        return;
+        final r = s.call('discard_empty', {'id': nid});
+        if (r is Map && r['discarded'] == true) {
+          if (s.noteId == nid) s.noteId = null;
+          s.reload();
+          return;
+        }
       }
     }
     if (!_dirty && _adds.isEmpty && _tables.isEmpty && _drawings.isEmpty && _views.isEmpty) return;
@@ -590,6 +593,26 @@ class EditorViewState extends State<EditorView> with WidgetsBindingObserver {
     );
   }
 
+  /// Paste: text copied with its formatting in another app (the clipboard's HTML beside its
+  /// text) keeps its bold, italic, links, headings and lists, as on the desktop; anything else
+  /// is the text field's own paste.
+  Future<void> _paste(SelectionChangedCause cause) async {
+    if (_deleted) return;
+    final field = _focus.context?.findAncestorStateOfType<EditableTextState>();
+    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+    String? html;
+    try {
+      html = await const MethodChannel('app.bramble.notes/system').invokeMethod<String>('clipHtml');
+    } catch (_) {}
+    final paras = text == null || html == null || html.isEmpty ? null : (s.call('paste_html', {'html': html, 'text': text}) as Map?)?['paras'] as List?;
+    if (paras == null || paras.isEmpty) {
+      field?.pasteText(cause);
+      return;
+    }
+    field?.hideToolbar();
+    c.pasteRich(paras);
+  }
+
   void _openLink(Map<String, dynamic> tk) {
     final content = tk['content'] as String? ?? '';
     final m = RegExp(r'identifier=([^&]+)').firstMatch(content);
@@ -763,6 +786,8 @@ class EditorViewState extends State<EditorView> with WidgetsBindingObserver {
             setState(() {});
             saveNow();
           case 'delete':
+            // (a note in Recently Deleted goes for good: only after asking)
+            if (_deleted && !await confirm(context, 'Delete Note?', message: 'This note will be deleted. This action cannot be undone.')) return;
             _dirty = false;
             s.delete(widget.id);
             widget.onBack?.call();
@@ -856,7 +881,10 @@ class EditorViewState extends State<EditorView> with WidgetsBindingObserver {
                         padding: EdgeInsets.symmetric(horizontal: side),
                         child: Listener(
                           onPointerDown: (_) => _hadFocus = _focus.hasFocus,
-                          child: TextField(
+                          // (Ctrl+V on a keyboard: the paste that keeps formatting)
+                          child: Actions(
+                            actions: {PasteTextIntent: CallbackAction<PasteTextIntent>(onInvoke: (i) => _paste(i.cause))},
+                            child: TextField(
                             controller: c,
                             focusNode: _focus,
                             readOnly: _deleted,
@@ -869,7 +897,14 @@ class EditorViewState extends State<EditorView> with WidgetsBindingObserver {
                             strutStyle: StrutStyle.disabled,
                             // iOS's caret handles and edit menu
                             selectionControls: cupertinoTextSelectionHandleControls,
-                            contextMenuBuilder: (ctx, st) => CupertinoAdaptiveTextSelectionToolbar.editableText(editableTextState: st),
+                            // (the menu's Paste: the paste that keeps formatting)
+                            contextMenuBuilder: (ctx, st) => CupertinoAdaptiveTextSelectionToolbar.buttonItems(
+                              anchors: st.contextMenuAnchors,
+                              buttonItems: [
+                                for (final b in st.contextMenuButtonItems)
+                                  b.type == ContextMenuButtonType.paste ? b.copyWith(onPressed: () => _paste(SelectionChangedCause.toolbar)) : b,
+                              ],
+                            ),
                             scrollPadding: EdgeInsets.only(bottom: _format ? 360 : 120),
                             decoration: const InputDecoration.collapsed(hintText: ''),
                             onTap: () {
@@ -887,6 +922,7 @@ class EditorViewState extends State<EditorView> with WidgetsBindingObserver {
                                 }
                               }
                             },
+                            ),
                           ),
                         ),
                       ),

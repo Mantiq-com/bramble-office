@@ -28,7 +28,10 @@ import 'desktop/toolbar.dart';
 import 'desktop/touch_menu.dart';
 import 'desktop/colors.dart';
 import 'desktop/windows.dart';
+import 'autosave.dart';
+import 'doc_files.dart';
 import 'engine.dart';
+import 'sync.dart';
 import 'test_snap.dart';
 
 
@@ -47,13 +50,19 @@ Future<void> main() async {
   final view = WidgetsBinding.instance.platformDispatcher.views.first;
   final size = view.physicalSize / view.devicePixelRatio;
   engine.start(home, size.width, size.height);
-  runApp(RepaintBoundary(key: appShot, child: LettersApp(engine: engine)));
+  // what was open last time opens again, in place of the template chooser (autosave.dart)
+  final sessionFile = File('$home/session.json');
+  final session = Session.take(sessionFile);
+  if (session != null) engine.inspectorSet('dlg.chooser.browse', null);
+  runApp(RepaintBoundary(key: appShot, child: LettersApp(engine: engine, sessionFile: sessionFile, session: session)));
   startTestSnapshots(appShot, type: (t) => _typeHook?.call(t), key: (k) => _keyHook?.call(k));
 }
 
 class LettersApp extends StatelessWidget {
-  const LettersApp({super.key, required this.engine});
+  const LettersApp({super.key, required this.engine, required this.sessionFile, this.session});
   final Engine engine;
+  final File sessionFile;
+  final Session? session;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -62,7 +71,7 @@ class LettersApp extends StatelessWidget {
         theme: ThemeData(useMaterial3: true, fontFamily: 'Carlito', splashFactory: NoSplash.splashFactory),
         // (Settings > Scaling: everything, menus and windows too)
         builder: (ctx, child) => _testPhone(UiScaled(child: _testKeyboard(child ?? const SizedBox()))),
-        home: DocScreen(engine: engine),
+        home: DocScreen(engine: engine, sessionFile: sessionFile, session: session),
       );
 }
 
@@ -98,8 +107,12 @@ Widget _testKeyboard(Widget child) {
 }
 
 class DocScreen extends StatefulWidget {
-  const DocScreen({super.key, required this.engine});
+  const DocScreen({super.key, required this.engine, required this.sessionFile, this.session});
   final Engine engine;
+
+  /// Where what's open is written down, and what was open last time (to open again).
+  final File sessionFile;
+  final Session? session;
 
   @override
   State<DocScreen> createState() => _DocScreenState();
@@ -128,10 +141,75 @@ class _DocScreenState extends State<DocScreen> {
   Map<String, dynamic> _side = {};
   List<dynamic> _menuData = [];
 
+  /// Documents other apps hand over (Open with), and Save writing back to them.
+  final _files = DocFiles();
+
+  /// The app's folder in Bramble (Settings > Sync keeps it in step with the computers').
+  String? _folder;
+
+  /// Settings > Sync: the app's folder kept in step with the server (null until it's found).
+  SyncRunner? _sync;
+
+  /// Changes saved by themselves, and what's open remembered for the next start (autosave.dart).
+  AutoSaver? _auto;
+
+  /// The last session is open again (or there was none).
+  bool _restored = false;
+
   @override
   void initState() {
     super.initState();
     _read();
+    appFolder().then((r) async {
+      _folder = r.$2;
+      _auto = AutoSaver(
+        folder: r.$2,
+        session: widget.sessionFile,
+        ext: 'pages',
+        status: () => _status,
+        save: e.save,
+        place: () {
+          final d = _doc.currentState;
+          return d == null ? const {} : {'x': d.scroll.dx, 'y': d.scroll.dy, 'zoom': d.zoom};
+        },
+        from: _files.from,
+        onSaved: (path) {
+          // (the engine's "Saved <path>": it saved by itself, nothing to say)
+          e.action('msg:');
+          _sync?.saved(path);
+          _read();
+          _refreshAll();
+        },
+      )
+        ..ready = _restored
+        ..start();
+      final device = await _files.device();
+      if (!mounted) return;
+      setState(() => _sync = SyncRunner(root: r.$1, device: device, open: () => _status['path'] as String?, onChanged: _synced)..start());
+    });
+    _files.onIncoming = (inc) {
+      if (mounted) _openPath(inc.path, inc.name);
+    };
+    _files.onError = (m) {
+      if (mounted) _toast(m);
+    };
+    // the last session's document first, then one another app starts the app with
+    final last = widget.session;
+    if (last == null) {
+      _restored = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _files.start());
+    } else {
+      if (last.from != null) _files.restore(last.from!);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _openPath(last.path, null, () {
+            // back where the view was (when the document did open)
+            final x = last.place['x'], y = last.place['y'], zoom = last.place['zoom'];
+            if (_status['path'] == last.path && x is num && y is num && zoom is num) _doc.currentState?.showAt(Offset(x.toDouble(), y.toDouble()), zoom.toDouble());
+            _restored = true;
+            _auto?.ready = true;
+            _auto?.remember();
+            _files.start();
+          }));
+    }
     _typeHook = (t) {
       // into a focused text field (the find bar's), else the document
       final field = FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>();
@@ -153,6 +231,19 @@ class _DocScreenState extends State<DocScreen> {
       e.key(k);
       _refreshAll();
     };
+  }
+
+  @override
+  void dispose() {
+    _sync?.dispose();
+    _auto?.dispose();
+    super.dispose();
+  }
+
+  /// A sync brought documents in or moved some: what lists them follows.
+  void _synced() {
+    if (!mounted) return;
+    _refreshAll();
   }
 
   void _read() {
@@ -195,6 +286,7 @@ class _DocScreenState extends State<DocScreen> {
         if (mounted) setState(() => _message = null);
       });
     }
+    _auto?.changed();
   }
 
   void _refreshAll() => _doc.currentState?.refresh();
@@ -219,7 +311,29 @@ class _DocScreenState extends State<DocScreen> {
 
   // ---- files ----
 
+  /// File > Open…: the documents in the app's folder (Settings > Sync keeps it in step), then
+  /// Other Files… for the system's picker; straight to the picker while the folder is empty.
   Future<void> _open() async {
+    final docs = _sync?.documents() ?? const <(String, String)>[];
+    if (!Platform.isAndroid || docs.isEmpty || !mounted) return _browse();
+    final size = MediaQuery.of(context).size;
+    await showTouchMenu(context, Look(_chrome), Rect.fromLTWH(size.width / 2, DesktopMenuBar.height + 6, 0, 0), [
+      {'label': 'In Bramble \u203a $appName', 'note': true},
+      for (final (path, name) in docs.take(60)) {'label': name, 'action': 'open:$path', 'enabled': true},
+      {'separator': true},
+      {'label': 'Other Files\u2026', 'action': 'browse', 'enabled': true},
+    ], (i) {
+      final a = i['action'] as String? ?? '';
+      if (a == 'browse') {
+        _browse();
+      } else if (a.startsWith('open:')) {
+        _openPath(a.substring(5));
+      }
+    }, centered: true);
+  }
+
+  /// The system's file picker.
+  Future<void> _browse() async {
     final f = await FilePicker.pickFile(
       type: FileType.any,
       // (a file from the cloud is copied first: the panel shows from then)
@@ -235,7 +349,9 @@ class _DocScreenState extends State<DocScreen> {
   }
 
   /// Opens `path` with the "Opening…" panel up while the engine reads it on another thread.
-  void _openPath(String path, [String? name]) {
+  void _openPath(String path, [String? name, VoidCallback? then]) {
+    // (the document open now is saved first: this one opens over it, or in a tab beside it)
+    _auto?.flush();
     setState(() => _opening = name ?? path.split('/').last);
     e.openBegin(path);
     _openTimer?.cancel();
@@ -245,7 +361,48 @@ class _DocScreenState extends State<DocScreen> {
       _openTimer = null;
       if (mounted) setState(() => _opening = null);
       _refreshAll();
+      then?.call();
     });
+  }
+
+  /// File > Save: a document another app handed over goes back to it; one in the app's folder
+  /// is saved where it is; the rest where the system's picker says.
+  Future<void> _save() async {
+    final path = _status['path'] as String?;
+    final from = _files.from(path);
+    if (from != null) return _saveBack(from);
+    final folder = _folder;
+    if (path != null && folder != null && inFolder(folder, path) && writable.contains(extOf(path))) {
+      e.save(path);
+      // (the engine's "Saved <path>": the pill says it shorter)
+      e.action('msg:');
+      _toast(File(path).existsSync() ? 'Saved' : "Couldn't save");
+      _sync?.saved(path);
+      return _refreshAll();
+    }
+    return _saveAs('pages');
+  }
+
+  /// A document from another app: written back when the provider lets the app write there,
+  /// otherwise saved as a copy in the app's folder (and from then on that copy is the one).
+  Future<void> _saveBack(Incoming from) async {
+    if (from.writable) {
+      e.save(from.path);
+      e.action('msg:');
+      if (File(from.path).existsSync() && await _files.writeBack(from)) {
+        _toast('Saved');
+        return _refreshAll();
+      }
+    }
+    final folder = _folder ?? (await appFolder()).$2;
+    final out = freeName(folder, stemOf(from.name), extOf(from.path) == 'docx' ? 'docx' : 'pages');
+    e.save(out);
+    e.action('msg:');
+    _files.forget(from.path);
+    _refreshAll();
+    if (!File(out).existsSync()) return _toast("Couldn't save");
+    _sync?.saved(out);
+    _toast('\u201c${from.name}\u201d can\u2019t be changed from here: saved a copy in Letters\u2019 folder, \u201c${out.split('/').last}\u201d');
   }
 
   Future<void> _saveAs(String ext, {bool export = false}) async {
@@ -258,7 +415,11 @@ class _DocScreenState extends State<DocScreen> {
       final err = e.export(out);
       if (err != null) return _toast("Couldn't export: $err");
     } else {
+      // (a copy for the system's picker: the document stays the one it was, saved where it is)
+      final was = _status['path'] as String?;
       e.save(out);
+      if (was != null && was != out && File(was).existsSync()) e.save(was);
+      e.action('msg:');
     }
     if (!f.existsSync()) return _toast("Couldn't save");
     final saved = await FilePicker.saveFile(fileName: '$title.$ext', bytes: await f.readAsBytes());
@@ -274,6 +435,7 @@ class _DocScreenState extends State<DocScreen> {
       case 'Open…':
         return _open();
       case 'Save':
+        return _save();
       case 'Save As…':
         return _saveAs('pages');
       case 'Export To > PDF…':
@@ -288,7 +450,9 @@ class _DocScreenState extends State<DocScreen> {
         return _saveAs('rtf', export: true);
       case 'Paste' || 'Paste and Match Style':
         final c = await Clipboard.getData(Clipboard.kTextPlain);
-        if (c?.text != null) e.paste(c!.text!);
+        // (Paste: with its formatting; Paste and Match Style: the text alone)
+        final html = cmd == 'Paste' ? await clipboardHtml() : null;
+        if (c?.text != null) e.paste(c!.text!, html: html);
         return _refreshAll();
       case 'Zoom > Zoom In':
         if (doc != null) doc.setZoom(_nextZoom(doc.zoom, 1));
@@ -303,6 +467,8 @@ class _DocScreenState extends State<DocScreen> {
     if (cmd.startsWith('open:')) {
       return _openPath(cmd.substring(5));
     } else {
+      // (leaving the document: it's saved first, so nothing asks and nothing is lost)
+      if (const {'New…', 'Close', 'Close All'}.contains(cmd)) _auto?.flush();
       e.run(cmd);
     }
     _refreshAll();
@@ -491,7 +657,8 @@ class _DocScreenState extends State<DocScreen> {
                         // sidebar and the pages
                         if (tabs != null) ...[
                           SizedBox(height: floatH),
-                          DocTabBar(engine: e, s: tabs, onChanged: _refreshAll),
+                          // (going to another tab: this one's document is saved first)
+                          Listener(onPointerDown: (_) => _auto?.flush(), child: DocTabBar(engine: e, s: tabs, onChanged: _refreshAll)),
                         ],
                         Expanded(
                           child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -552,6 +719,7 @@ class _DocScreenState extends State<DocScreen> {
                           _refreshAll();
                           return _openPath(v as String);
                         }
+                        if (b == 'create') _auto?.flush();
                         e.inspectorSet('dlg.chooser.$b', v);
                         _refreshAll();
                       }, onBrowse: () {
@@ -592,7 +760,7 @@ class _DocScreenState extends State<DocScreen> {
                   },
                 ),
               ),
-            Positioned.fill(child: Windows(engine: e, windows: [for (final w in windows) if (w['id'] != 'chooser') w], titleAt: _titleAt, toolbarBottom: DesktopMenuBar.height + tbH, compact: compact, savedColors: _status['savedColors'] as String? ?? '', onChanged: _refreshAll)),
+            Positioned.fill(child: Windows(engine: e, windows: [for (final w in windows) if (w['id'] != 'chooser') w], titleAt: _titleAt, toolbarBottom: DesktopMenuBar.height + tbH, compact: compact, savedColors: _status['savedColors'] as String? ?? '', onChanged: _refreshAll, sync: _sync)),
             ]),
           ),
         ),

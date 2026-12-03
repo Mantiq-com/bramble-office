@@ -41,6 +41,11 @@ pub fn cell_panel(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
         },
     };
     let (r, c) = (block.0, block.1);
+    // a Cmd / Ctrl-click selection: every range of it
+    let blocks: Vec<(u32, u32, u32, u32)> = match app.sel.filter(|s| s.table == id && app.multi_sel()) {
+        Some(sel) => app.sel_blocks(sel),
+        None => vec![block],
+    };
     let mut cmd: Option<(&'static str, Box<dyn FnOnce(&mut kn_model::Document, &mut kn_model::edit::History) -> Result<(), String>>)> = None;
 
     // ------------------------------------------------------------------ Data Format
@@ -276,25 +281,29 @@ pub fn cell_panel(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
         CellFormat::Automatic | CellFormat::Text | CellFormat::Custom { .. } => {}
     }
     if let Some(f) = new {
+        let blocks = blocks.clone();
         cmd = Some(("Data Format", Box::new(move |doc, h| {
-            // Date & Time on text that reads as a date: the cells become dates
-            if matches!(f, CellFormat::DateTime { .. }) {
-                let texts: Vec<((u32, u32), String)> = doc
-                    .cell_values(id)
-                    .into_iter()
-                    .filter(|((rr, cc), _)| (block.0..=block.2).contains(rr) && (block.1..=block.3).contains(cc))
-                    .filter_map(|(rc, v)| match v {
-                        kn_model::table::CellValue::Text(t) => Some((rc, t)),
-                        _ => None,
-                    })
-                    .collect();
-                for ((rr, cc), t) in texts {
-                    if let Some((secs, _)) = nm_core::typed::parse_date(&t, nm_core::typed::today()) {
-                        doc.set_cell(h, id, rr, cc, &kn_model::tablecells::CellInput::Date(secs)).map_err(|e| e.to_string())?;
+            for &block in &blocks {
+                // Date & Time on text that reads as a date: the cells become dates
+                if matches!(f, CellFormat::DateTime { .. }) {
+                    let texts: Vec<((u32, u32), String)> = doc
+                        .cell_values(id)
+                        .into_iter()
+                        .filter(|((rr, cc), _)| (block.0..=block.2).contains(rr) && (block.1..=block.3).contains(cc))
+                        .filter_map(|(rc, v)| match v {
+                            kn_model::table::CellValue::Text(t) => Some((rc, t)),
+                            _ => None,
+                        })
+                        .collect();
+                    for ((rr, cc), t) in texts {
+                        if let Some((secs, _)) = nm_core::typed::parse_date(&t, nm_core::typed::today()) {
+                            doc.set_cell(h, id, rr, cc, &kn_model::tablecells::CellInput::Date(secs)).map_err(|e| e.to_string())?;
+                        }
                     }
                 }
+                doc.set_cells_format(h, id, block, &f).map(|_| ()).map_err(|e| e.to_string())?;
             }
-            doc.set_cells_format(h, id, block, &f).map(|_| ()).map_err(|e| e.to_string())
+            Ok(())
         })));
     }
 
@@ -302,7 +311,8 @@ pub fn cell_panel(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
     section(ui, "Fill");
     let fill = t.cell_styles.get((r * t.cols + c) as usize).map(|s| s.fill.clone()).unwrap_or(kn_model::Fill::None);
     if let Some(spec) = fill_editor(ui, &format!("cell-fill-{id}"), &fill, app.wb.as_mut().map(|w| &mut w.doc)) {
-        cmd = Some(("Fill", Box::new(move |doc, h| doc.set_cells_fill(h, id, block, Some(&spec)).map(|_| ()).map_err(|e| e.to_string()))));
+        let blocks = blocks.clone();
+        cmd = Some(("Fill", Box::new(move |doc, h| blocks.iter().try_for_each(|&block| doc.set_cells_fill(h, id, block, Some(&spec)).map(|_| ()).map_err(|e| e.to_string())))));
     }
 
     // ------------------------------------------------------------------ Border
@@ -325,11 +335,11 @@ pub fn cell_panel(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
                         let on = edges == Some(e);
                         let (rect, resp) = ui.allocate_exact_size(egui::vec2(30.0, 26.0), egui::Sense::click());
                         let p = ui.painter();
-                        p.rect_filled(rect, 4.0, if on { theme::ACCENT() } else if resp.hovered() { theme::gray(0x48) } else { theme::gray(0x38) });
+                        p.rect_filled(rect, 4.0, if on { theme::ACCENT() } else if resp.hovered() { kn_ui::usertheme::color("control-hover-bg", theme::gray(0x48)) } else { kn_ui::usertheme::color("control-bg", theme::gray(0x38)) });
                         // a 2x2 grid with the edges it sets drawn bold
                         let b = egui::Rect::from_center_size(rect.center(), egui::vec2(14.0, 14.0));
-                        let thin = egui::Stroke::new(1.0, theme::gray(0x80));
-                        let bold = egui::Stroke::new(2.0, if on { Color32::WHITE } else { theme::gray(0xee) });
+                        let thin = egui::Stroke::new(1.0, kn_ui::usertheme::color("control-border", theme::gray(0x80)));
+                        let bold = egui::Stroke::new(2.0, if on { kn_ui::usertheme::color("selection-text", Color32::WHITE) } else { kn_ui::usertheme::color("icon-color", theme::gray(0xee)) });
                         let (l, rr, tp, bt, cx, cy) = (b.min.x, b.max.x, b.min.y, b.max.y, b.center().x, b.center().y);
                         let lines = [
                             ([egui::pos2(l, tp), egui::pos2(rr, tp)], matches!(e, BorderEdges::All | BorderEdges::Outside | BorderEdges::Top)),
@@ -401,7 +411,8 @@ pub fn cell_panel(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
     ui.data_mut(|m| m.insert_temp(mem, (edges, line.clone())));
     if let (true, Some(e)) = (picked, edges) {
         let l = line.clone();
-        cmd = Some(("Border", Box::new(move |doc, h| doc.set_cells_border(h, id, block, e, l.as_ref()).map_err(|e| e.to_string()))));
+        let blocks = blocks.clone();
+        cmd = Some(("Border", Box::new(move |doc, h| blocks.iter().try_for_each(|&block| doc.set_cells_border(h, id, block, e, l.as_ref()).map_err(|e| e.to_string())))));
         app.notify(if line.is_none() { format!("Borders removed ({e:?})") } else { format!("Border set ({e:?})") });
     }
 
@@ -647,10 +658,10 @@ pub fn table_panel(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
                 let on = app.wb.as_ref().map(|w| &w.doc).is_some_and(|doc| doc.table_gridline(id, g));
                 let (rect, resp) = ui.allocate_exact_size(egui::vec2(40.0, 30.0), egui::Sense::click());
                 let p = ui.painter();
-                p.rect_filled(rect, 5.0, if on { theme::ACCENT() } else if resp.hovered() { theme::gray(0x48) } else { theme::gray(0x38) });
+                p.rect_filled(rect, 5.0, if on { theme::ACCENT() } else if resp.hovered() { kn_ui::usertheme::color("control-hover-bg", theme::gray(0x48)) } else { kn_ui::usertheme::color("control-bg", theme::gray(0x38)) });
                 let b = egui::Rect::from_center_size(rect.center(), egui::vec2(20.0, 16.0));
-                let thin = egui::Stroke::new(1.0, theme::gray(0x90));
-                let bold = egui::Stroke::new(2.0, if on { Color32::WHITE } else { theme::gray(0xee) });
+                let thin = egui::Stroke::new(1.0, kn_ui::usertheme::color("control-border", theme::gray(0x90)));
+                let bold = egui::Stroke::new(2.0, if on { kn_ui::usertheme::color("selection-text", Color32::WHITE) } else { kn_ui::usertheme::color("icon-color", theme::gray(0xee)) });
                 p.rect_stroke(b, 1.0, thin, egui::StrokeKind::Inside);
                 let (x1, x2, y1, y2) = (b.min.x + b.width() / 3.0, b.min.x + 2.0 * b.width() / 3.0, b.min.y + b.height() / 3.0, b.min.y + 2.0 * b.height() / 3.0);
                 let line = |p: &egui::Painter, a: egui::Pos2, z: egui::Pos2, strong: bool| {

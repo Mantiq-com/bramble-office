@@ -117,7 +117,7 @@ fn switch(ui: &mut egui::Ui, at: egui::Pos2, current: usize) -> Option<usize> {
     let track = Rect::from_center_size(at, vec2(total, 28.0));
     let p = ui.painter().clone();
     let light = kn_ui::theme::is_light();
-    p.rect_filled(track, 14.0, if light { Color32::from_gray(0xe6) } else { Color32::from_gray(0x3a) });
+    p.rect_filled(track, 14.0, kn_ui::usertheme::color("control-hover-bg", if light { Color32::from_gray(0xe6) } else { Color32::from_gray(0x3a) }));
     let mut x = track.min.x + 2.0;
     let mut out = None;
     for (k, (s, w)) in SECTIONS.iter().zip(&widths).enumerate() {
@@ -125,7 +125,7 @@ fn switch(ui: &mut egui::Ui, at: egui::Pos2, current: usize) -> Option<usize> {
         let resp = ui.interact(r, ui.id().with(("att-section", k)), Sense::click());
         if k == current {
             p.rect_filled(r.translate(vec2(0.0, 0.5)), 12.0, Color32::from_black_alpha(if light { 20 } else { 60 }));
-            p.rect_filled(r, 12.0, if light { Color32::WHITE } else { Color32::from_gray(0x5c) });
+            p.rect_filled(r, 12.0, kn_ui::usertheme::color("control-bg", if light { Color32::WHITE } else { Color32::from_gray(0x5c) }));
         } else if resp.hovered() {
             p.rect_filled(r, 12.0, if light { Color32::from_black_alpha(10) } else { Color32::from_white_alpha(10) });
         }

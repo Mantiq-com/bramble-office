@@ -28,7 +28,10 @@ import 'desktop/toolbar.dart';
 import 'desktop/touch_menu.dart';
 import 'desktop/widgets.dart';
 import 'desktop/windows.dart';
+import 'autosave.dart';
+import 'doc_files.dart';
 import 'engine.dart';
+import 'sync.dart';
 import 'test_snap.dart';
 
 /// (automated checks: typing and keys as a keyboard's, test_snap.dart)
@@ -49,15 +52,21 @@ Future<void> main() async {
   // (automated checks: a spreadsheet to open)
   final file = Platform.environment['VALUES_OPEN'];
   if (file != null) engine.open(file);
-  runApp(RepaintBoundary(key: appShot, child: ValuesApp(engine: engine)));
+  // what was open last time opens again, in place of the template chooser (autosave.dart)
+  final sessionFile = File('$home/session.json');
+  final session = file != null ? null : Session.take(sessionFile);
+  if (session != null) engine.inspectorSet('dlg.chooser.cancel', null);
+  runApp(RepaintBoundary(key: appShot, child: ValuesApp(engine: engine, sessionFile: sessionFile, session: session)));
   startTestSnapshots(appShot, type: (t) => _typeHook?.call(t), key: (k) => _keyHook?.call(k), phone: (s) {
     if (testPhoneSize.value != null) testPhoneSize.value = s;
   });
 }
 
 class ValuesApp extends StatelessWidget {
-  const ValuesApp({super.key, required this.engine});
+  const ValuesApp({super.key, required this.engine, required this.sessionFile, this.session});
   final Engine engine;
+  final File sessionFile;
+  final Session? session;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -66,7 +75,7 @@ class ValuesApp extends StatelessWidget {
         theme: ThemeData(useMaterial3: true, fontFamily: 'Carlito', splashFactory: NoSplash.splashFactory),
         // (Settings > Scaling: everything, menus and windows too)
         builder: (ctx, child) => _testPhone(UiScaled(child: _testKeyboard(child ?? const SizedBox()))),
-        home: SheetScreen(engine: engine),
+        home: SheetScreen(engine: engine, sessionFile: sessionFile, session: session),
       );
 }
 
@@ -106,8 +115,12 @@ Widget _testKeyboard(Widget child) {
 }
 
 class SheetScreen extends StatefulWidget {
-  const SheetScreen({super.key, required this.engine});
+  const SheetScreen({super.key, required this.engine, required this.sessionFile, this.session});
   final Engine engine;
+
+  /// Where what's open is written down, and what was open last time (to open again).
+  final File sessionFile;
+  final Session? session;
 
   @override
   State<SheetScreen> createState() => _SheetScreenState();
@@ -144,10 +157,79 @@ class _SheetScreenState extends State<SheetScreen> {
   Map<String, dynamic> _chrome = {};
   List<dynamic> _menuData = [];
 
+  /// Spreadsheets other apps hand over (Open with), and Save writing back to them.
+  final _files = DocFiles();
+
+  /// The app's folder in Bramble (Settings > Sync keeps it in step with the computers').
+  String? _folder;
+
+  /// Settings > Sync: the app's folder kept in step with the server (null until it's found).
+  SyncRunner? _sync;
+
+  /// Changes saved by themselves, and what's open remembered for the next start (autosave.dart).
+  AutoSaver? _auto;
+
+  /// The last session is open again (or there was none).
+  bool _restored = false;
+
   @override
   void initState() {
     super.initState();
     _read();
+    appFolder().then((r) async {
+      _folder = r.$2;
+      _auto = AutoSaver(
+        folder: r.$2,
+        session: widget.sessionFile,
+        ext: 'numbers',
+        status: () => _status,
+        save: e.save,
+        // (saving enters the cell or text being typed: not meanwhile, but when the app is left)
+        typing: () => _status['editingCell'] == true || _status['editingText'] == true,
+        place: () {
+          final v = _sheet.currentState;
+          return v == null ? const {} : {'x': v.scroll.dx, 'y': v.scroll.dy, 'zoom': v.zoom};
+        },
+        from: _files.from,
+        onSaved: (path) {
+          // (the engine's "Saved <path>": it saved by itself, nothing to say)
+          e.action('msg:');
+          _sync?.saved(path);
+          _read();
+          _refreshAll();
+        },
+      )
+        ..ready = _restored
+        ..start();
+      final device = await _files.device();
+      if (!mounted) return;
+      setState(() => _sync = SyncRunner(root: r.$1, device: device, open: () => _status['path'] as String?, onChanged: _synced)..start());
+    });
+    _files.onIncoming = (inc) {
+      if (mounted) _openFile(inc.path);
+    };
+    _files.onError = (m) {
+      if (mounted) _toast(m);
+    };
+    // the last session's spreadsheet first, then one another app starts the app with
+    final last = widget.session;
+    if (last == null) {
+      _restored = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _files.start());
+    } else {
+      if (last.from != null) _files.restore(last.from!);
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        await _openFile(last.path);
+        if (!mounted) return;
+        // back where the view was (when the spreadsheet did open)
+        final x = last.place['x'], y = last.place['y'], zoom = last.place['zoom'];
+        if (_status['path'] == last.path && x is num && y is num && zoom is num) _sheet.currentState?.showAt(Offset(x.toDouble(), y.toDouble()), zoom.toDouble());
+        _restored = true;
+        _auto?.ready = true;
+        _auto?.remember();
+        _files.start();
+      });
+    }
     _typeHook = (t) {
       // into a focused text field (the cell editor's), else the sheet
       final field = FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>();
@@ -195,6 +277,19 @@ class _SheetScreenState extends State<SheetScreen> {
     };
   }
 
+  @override
+  void dispose() {
+    _sync?.dispose();
+    _auto?.dispose();
+    super.dispose();
+  }
+
+  /// A sync brought documents in or moved some: what lists them follows.
+  void _synced() {
+    if (!mounted) return;
+    _refreshAll();
+  }
+
   void _read() {
     _status = e.status();
     for (final u in e.takeUrls()) {
@@ -238,6 +333,7 @@ class _SheetScreenState extends State<SheetScreen> {
         if (mounted) setState(() => _message = null);
       });
     }
+    _auto?.changed();
   }
 
   void _refreshAll() => _sheet.currentState?.refresh();
@@ -275,7 +371,29 @@ class _SheetScreenState extends State<SheetScreen> {
 
   // ---- files ----
 
+  /// File > Open…: the documents in the app's folder (Settings > Sync keeps it in step), then
+  /// Other Files… for the system's picker; straight to the picker while the folder is empty.
   Future<void> _open() async {
+    final docs = _sync?.documents() ?? const <(String, String)>[];
+    if (!Platform.isAndroid || docs.isEmpty || !mounted) return _browse();
+    final size = MediaQuery.of(context).size;
+    await showTouchMenu(context, Look(_chrome), Rect.fromLTWH(size.width / 2, DesktopMenuBar.height + 6, 0, 0), [
+      {'label': 'In Bramble \u203a $appName', 'note': true},
+      for (final (path, name) in docs.take(60)) {'label': name, 'action': 'open:$path', 'enabled': true},
+      {'separator': true},
+      {'label': 'Other Files\u2026', 'action': 'browse', 'enabled': true},
+    ], (i) {
+      final a = i['action'] as String? ?? '';
+      if (a == 'browse') {
+        _browse();
+      } else if (a.startsWith('open:')) {
+        _openFile(a.substring(5));
+      }
+    }, centered: true);
+  }
+
+  /// The system's file picker.
+  Future<void> _browse() async {
     final f = await FilePicker.pickFile(type: FileType.any);
     if (f?.path == null) return;
     return _openFile(f!.path!);
@@ -285,6 +403,8 @@ class _SheetScreenState extends State<SheetScreen> {
   /// desktop's welcome card while it opens one).
   Future<void> _openFile(String path) async {
     if (_opening) return;
+    // (the spreadsheet open now is saved first: this one opens over it)
+    _auto?.flush();
     _sheet.currentState?.hideKeyboard();
     setState(() => _opening = true);
     final err = await e.openInBackground(path);
@@ -292,6 +412,52 @@ class _SheetScreenState extends State<SheetScreen> {
     setState(() => _opening = false);
     if (err != null) _toast("Couldn't open it: $err");
     _refreshAll();
+  }
+
+  /// File > Save: a spreadsheet another app handed over goes back to it; one in the app's
+  /// folder is saved where it is; the rest where the system's picker says. Whether it was saved.
+  Future<bool> _save() async {
+    final path = _status['path'] as String?;
+    final from = _files.from(path);
+    if (from != null) return _saveBack(from);
+    final folder = _folder;
+    if (path != null && folder != null && inFolder(folder, path) && writable.contains(extOf(path))) {
+      final err = e.save(path);
+      // (the engine's "Saved <path>": the pill says it shorter)
+      e.action('msg:');
+      _toast(err == null ? 'Saved' : "Couldn't save: $err");
+      _sync?.saved(path);
+      _refreshAll();
+      return err == null;
+    }
+    return _saveAs(_status['excel'] == true ? 'xlsx' : 'numbers');
+  }
+
+  /// A spreadsheet from another app: written back when the provider lets the app write there,
+  /// otherwise saved as a copy in the app's folder (and from then on that copy is the one).
+  Future<bool> _saveBack(Incoming from) async {
+    if (from.writable) {
+      final err = e.save(from.path);
+      e.action('msg:');
+      if (err == null && File(from.path).existsSync() && await _files.writeBack(from)) {
+        _toast('Saved');
+        _refreshAll();
+        return true;
+      }
+    }
+    final folder = _folder ?? (await appFolder()).$2;
+    final out = freeName(folder, stemOf(from.name), _status['excel'] == true ? 'xlsx' : 'numbers');
+    final err = e.save(out);
+    e.action('msg:');
+    _files.forget(from.path);
+    _refreshAll();
+    if (err != null || !File(out).existsSync()) {
+      _toast("Couldn't save${err == null ? '' : ': $err'}");
+      return false;
+    }
+    _sync?.saved(out);
+    _toast('\u201c${from.name}\u201d can\u2019t be changed from here: saved a copy in Values\u2019 folder, \u201c${out.split('/').last}\u201d');
+    return true;
   }
 
   /// Saves (or exports) to a file of the app's, then hands it to the system's file picker;
@@ -302,7 +468,11 @@ class _SheetScreenState extends State<SheetScreen> {
     final out = '${dir.path}/$title.$ext';
     final f = File(out);
     if (f.existsSync()) f.deleteSync();
+    // (a copy for the system's picker: the spreadsheet stays the one it was, saved where it is)
+    final was = _status['path'] as String?;
     final err = export ? e.export(out) : e.save(out);
+    if (!export && was != null && was != out && File(was).existsSync()) e.save(was);
+    if (!export) e.action('msg:');
     if (err != null) {
       _toast("Couldn't save: $err");
       return false;
@@ -339,6 +509,8 @@ class _SheetScreenState extends State<SheetScreen> {
 
   /// File > Close and Quit: unsaved changes asked about first (Don't Save / Cancel / Save).
   Future<bool> _leave() async {
+    // (it's saved by itself first: only one that couldn't be is asked about)
+    _auto?.flush();
     if (_status['edited'] != true) return true;
     final look = Look(_chrome);
     final choice = await showDialog<String>(
@@ -355,7 +527,7 @@ class _SheetScreenState extends State<SheetScreen> {
       ),
     );
     if (choice == 'dont') return true;
-    if (choice == 'save') return _saveAs(_status['excel'] == true ? 'xlsx' : 'numbers');
+    if (choice == 'save') return _save();
     return false;
   }
 
@@ -368,7 +540,10 @@ class _SheetScreenState extends State<SheetScreen> {
     switch (cmd) {
       case 'Open…':
         return _open();
-      case 'Save' || 'Save As…' || 'Duplicate':
+      case 'Save':
+        await _save();
+        return;
+      case 'Save As…' || 'Duplicate':
         await _saveAs(_status['excel'] == true ? 'xlsx' : 'numbers');
         return;
       case 'Close' || 'Close All':
@@ -423,7 +598,9 @@ class _SheetScreenState extends State<SheetScreen> {
         return _print(false);
       case 'Paste' || 'Paste and Match Style':
         final c = await Clipboard.getData(Clipboard.kTextPlain);
-        if (c?.text != null) e.paste(c!.text!);
+        // (Paste: with its formatting; Paste and Match Style: the text alone)
+        final html = cmd == 'Paste' ? await clipboardHtml() : null;
+        if (c?.text != null) e.paste(c!.text!, html: html);
         return _refreshAll();
       case 'Zoom > Zoom In':
         if (sv != null) sv.setZoom(_nextZoom(sv.zoom, 1));
@@ -681,6 +858,7 @@ class _SheetScreenState extends State<SheetScreen> {
                             _openFile(v as String);
                             return;
                           }
+                          if (b == 'create') _auto?.flush();
                           e.inspectorSet('dlg.chooser.$b', v);
                           _refreshAll();
                         }, onBrowse: () {
@@ -694,7 +872,7 @@ class _SheetScreenState extends State<SheetScreen> {
                 ),
               ]),
               // the desktop's windows (dialogs) over everything
-              Positioned.fill(child: Windows(engine: e, windows: [for (final w in windows) if (w['id'] != 'chooser') w], titleAt: _titleAt, toolbarBottom: DesktopMenuBar.height + tbH, compact: compact, savedColors: _status['savedColors'] as String? ?? '', onChanged: _refreshAll, onPrint: _print, onTitleFormat: (f) => _saveAs(f == 2 ? 'numbers' : 'xlsx'))),
+              Positioned.fill(child: Windows(engine: e, windows: [for (final w in windows) if (w['id'] != 'chooser') w], titleAt: _titleAt, toolbarBottom: DesktopMenuBar.height + tbH, compact: compact, savedColors: _status['savedColors'] as String? ?? '', onChanged: _refreshAll, onPrint: _print, onTitleFormat: (f) => _saveAs(f == 2 ? 'numbers' : 'xlsx'), sync: _sync)),
             ]),
           ),
         ),

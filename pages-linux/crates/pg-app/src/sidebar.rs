@@ -55,7 +55,7 @@ fn thumbnails(app: &mut App, ui: &mut egui::Ui) {
             if pi == cur {
                 ui.painter().rect_filled(tr.expand(6.0), 6.0, theme::ACCENT().gamma_multiply(0.35));
             } else if resp.hovered() {
-                ui.painter().rect_filled(tr.expand(6.0), 6.0, theme::gray(0x40));
+                ui.painter().rect_filled(tr.expand(6.0), 6.0, kn_ui::usertheme::color("control-hover-bg", theme::gray(0x40)));
             }
             ui.painter().rect_filled(tr, 0.0, Color32::WHITE);
             if ui.is_rect_visible(tr) {
@@ -127,18 +127,48 @@ fn render_thumb(app: &mut App, ui: &egui::Ui, pi: usize, h: f32) -> Option<egui:
 }
 
 fn toc(app: &mut App, ui: &mut egui::Ui) {
+    let edit_id = egui::Id::unique("toc-sidebar-edit");
+    let mut editing = ui.data(|d| d.get_temp::<bool>(edit_id)).unwrap_or(false);
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.add_space(8.0);
         ui.label(theme::bold("Table of Contents"));
+        // Edit: which paragraph styles are listed (Pages' Table of Contents view > Edit)
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(6.0);
+            if ui.add_enabled(app.wb.is_some(), egui::Button::new(RichText::new(if editing { "Done" } else { "Edit" }).small())).clicked() {
+                editing = !editing;
+                ui.data_mut(|d| d.insert_temp(edit_id, editing));
+            }
+        });
     });
     ui.separator();
+    if editing {
+        let styles = app.wb.as_ref().map(|w| pg_core::tocnav::styles(&w.doc)).unwrap_or_default();
+        let mut set = None;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.add_space(4.0);
+            for (id, name, listed) in styles {
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    let mut on = listed;
+                    if theme::checkbox(ui, &mut on, name).changed() {
+                        set = Some((id, on));
+                    }
+                });
+            }
+        });
+        if let Some((id, on)) = set {
+            app.edit_pages("Table of Contents Styles", |p, h| pg_core::tocnav::set_listed(&mut p.doc, h, id, on));
+        }
+        return;
+    }
     let heads = app.layout.as_ref().map(|l| l.headings.clone()).unwrap_or_default();
     let mut go = None;
     egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(ui.available_height() - 50.0).show(ui, |ui| {
         if heads.is_empty() {
             ui.add_space(20.0);
-            ui.label(RichText::new("Use paragraph styles in your document to populate the table of contents.").small().color(theme::TEXT_DIM()));
+            ui.label(RichText::new("Use paragraph styles in your document to populate the table of contents. Click Edit to choose which styles it lists.").small().color(theme::TEXT_DIM()));
         }
         for (at, level, text, page) in &heads {
             ui.horizontal(|ui| {
@@ -193,6 +223,7 @@ pub fn api_state(app: &App) -> serde_json::Value {
         "current": app.current_page(),
         "layoutDoc": app.wb.as_ref().is_some_and(|w| !w.is_word_processing()),
         "headings": l.headings.iter().map(|(at, level, text, page)| json!([at, level, text.trim(), page])).collect::<Vec<_>>(),
+        "tocStyles": app.wb.as_ref().map(|w| pg_core::tocnav::styles(&w.doc)).unwrap_or_default().into_iter().map(|(id, name, listed)| json!([id.to_string(), name, listed])).collect::<Vec<_>>(),
         "canInsertToc": app.cursor.is_some_and(|c| c.owner == Owner::Body),
     })
 }
@@ -209,7 +240,8 @@ pub fn render_page(app: &mut App, pi: usize, scale: f32) -> Option<sk::Pixmap> {
     Some(pm)
 }
 
-/// "go:<page>", "toc:<shown index>", "add:<page>", "delete:<page>".
+/// "go:<page>", "toc:<shown index>", "add:<page>", "delete:<page>", "tocstyle:<style id>:<1|0>"
+/// (list a paragraph style in the table of contents, or not).
 pub fn api_action(app: &mut App, a: &str) {
     let (k, v) = a.split_once(':').unwrap_or((a, ""));
     let n: usize = v.parse().unwrap_or(0);
@@ -229,6 +261,11 @@ pub fn api_action(app: &mut App, a: &str) {
             crate::canvas::deselect_objects(app);
             app.cursor = Some(Cursor { storage: st, owner: Owner::Body, anchor: stored, caret: stored, goal_x: None });
             app.canvas.follow_caret = true;
+        }
+        "tocstyle" => {
+            if let Some((id, on)) = v.split_once(':').and_then(|(id, on)| Some((id.parse().ok()?, on == "1"))) {
+                app.edit_pages("Table of Contents Styles", |p, h| pg_core::tocnav::set_listed(&mut p.doc, h, id, on));
+            }
         }
         _ => {}
     }

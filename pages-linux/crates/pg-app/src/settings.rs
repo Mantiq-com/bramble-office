@@ -19,6 +19,9 @@ pub struct Settings {
     pub author: String,
     /// Zoom of a new sheet (Numbers: 125 %).
     pub default_zoom: f32,
+    /// Default Zoom is a fitting mode (Fit Width / Fit Page: the zoom follows the window), not
+    /// the percentage in `default_zoom`.
+    pub default_fit: crate::canvas::Fit,
     pub ruler_units: u8,
     /// Settings > Scaling: percent, 0 = the system's (kn_ui::scale).
     pub ui_scale: u32,
@@ -75,6 +78,7 @@ impl Default for Settings {
             formula_suggestions: true,
             author: std::env::var("USER").unwrap_or_default(),
             default_zoom: 1.25,
+            default_fit: crate::canvas::Fit::None,
             ruler_units: 0,
             ui_scale: 0,
             ui_layout: 0,
@@ -106,14 +110,51 @@ fn config_dir(app: &str) -> Option<PathBuf> {
     Some(base.join(app))
 }
 
+/// The fitting modes Default Zoom offers, in the toolbar zoom menu's order.
+pub const DEFAULT_FITS: [crate::canvas::Fit; 2] = [crate::canvas::Fit::Width, crate::canvas::Fit::Page];
+
+/// A fitting mode's name in the zoom menu (None: a percentage).
+pub fn fit_label(f: crate::canvas::Fit) -> Option<&'static str> {
+    match f {
+        crate::canvas::Fit::Width => Some("Fit Width"),
+        crate::canvas::Fit::Page => Some("Fit Page"),
+        crate::canvas::Fit::None => None,
+    }
+}
+
+/// A fitting mode's name in the settings file and the settings API.
+pub fn fit_key(f: crate::canvas::Fit) -> Option<&'static str> {
+    match f {
+        crate::canvas::Fit::Width => Some("fit_width"),
+        crate::canvas::Fit::Page => Some("fit_page"),
+        crate::canvas::Fit::None => None,
+    }
+}
+
+pub fn fit_from_key(k: &str) -> Option<crate::canvas::Fit> {
+    match k {
+        "fit_width" => Some(crate::canvas::Fit::Width),
+        "fit_page" => Some(crate::canvas::Fit::Page),
+        "none" => Some(crate::canvas::Fit::None),
+        _ => None,
+    }
+}
+
 impl Settings {
     pub fn load() -> Settings {
-        let mut s = Settings::default();
         #[cfg(target_arch = "wasm32")]
         let text = kn_ui::web::storage::get("bramble.letters.settings");
         #[cfg(not(target_arch = "wasm32"))]
         let text = config_dir("letters").and_then(|d| std::fs::read_to_string(d.join("settings.txt")).ok());
-        let Some(text) = text else { return s };
+        match text {
+            Some(text) => Settings::parse(&text),
+            None => Settings::default(),
+        }
+    }
+
+    /// The settings a settings file's text holds.
+    pub fn parse(text: &str) -> Settings {
+        let mut s = Settings::default();
         for line in text.lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
             let (k, v) = (k.trim(), v.trim());
@@ -123,7 +164,11 @@ impl Settings {
                 "autocomplete_cells" => s.autocomplete_cells = on,
                 "formula_suggestions" => s.formula_suggestions = on,
                 "author" => s.author = v.to_string(),
-                "default_zoom" => s.default_zoom = v.parse().unwrap_or(1.25),
+                // a percentage (1.25), or a fitting mode by name
+                "default_zoom" => match fit_from_key(v) {
+                    Some(f) => s.default_fit = f,
+                    None => s.default_zoom = v.parse().unwrap_or(1.25),
+                },
                 "ruler_units" => s.ruler_units = v.parse().unwrap_or(0).min(3),
                 "ui_scale" => s.ui_scale = v.parse().unwrap_or(0).min(400),
                 "ui_layout" => s.ui_layout = v.parse().unwrap_or(0).min(2),
@@ -154,27 +199,55 @@ impl Settings {
 
     pub fn save(&self) {
         #[cfg(target_arch = "wasm32")]
-        let author = match kn_ui::web::host_author() {
-            Some(ref host) if host == &self.author => Self::load().author,
-            _ => self.author.clone(),
-        };
-        #[cfg(not(target_arch = "wasm32"))]
-        let author = self.author.clone();
-        let text = format!(
-            "show_size_while_moving={}\nautocomplete_cells={}\nformula_suggestions={}\nauthor={}\ndefault_zoom={}\nruler_units={}\nguides_center={}\nguides_edges={}\nguides_spacing={}\nguides_sizing={}\nsmart_quotes={}\nsmart_dashes={}\ncapitalize={}\nauthor_color={}\nsaved_colors={}\ntext_replacement={}\nspell_check={}\ngrammar={}\nautocorrect={}\ntoolbar_items={}\ntoolbar_mode={}\nshow_chooser={}\ndefault_font={}\ndefault_font_size={}\ndetect_lists={}\nui_scale={}\nui_layout={}\n",
-            self.show_size_while_moving, self.autocomplete_cells, self.formula_suggestions, author, self.default_zoom, self.ruler_units, self.guides_center, self.guides_edges, self.guides_spacing, self.guides_sizing, self.smart_quotes, self.smart_dashes, self.capitalize, self.author_color, self.saved_colors, self.text_replacement, self.spell_check, self.grammar, self.autocorrect, self.toolbar_items, self.toolbar_mode, self.show_chooser, self.default_font, self.default_font_size, self.detect_lists, self.ui_scale, self.ui_layout
-        );
-        #[cfg(target_arch = "wasm32")]
         {
-            kn_ui::web::storage::set("bramble.letters.settings", &text);
-            return;
+            let mut settings = self.clone();
+            if kn_ui::web::host_author().as_ref() == Some(&self.author) {
+                settings.author = Self::load().author;
+            }
+            kn_ui::web::storage::set("bramble.letters.settings", &settings.to_text());
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
             let Some(dir) = config_dir("letters") else { return };
             let _ = std::fs::create_dir_all(&dir);
-            let _ = std::fs::write(dir.join("settings.txt"), text);
+            let _ = std::fs::write(dir.join("settings.txt"), self.to_text());
         }
+    }
+
+    /// The settings file's text.
+    pub fn to_text(&self) -> String {
+        format!(
+            "show_size_while_moving={}\nautocomplete_cells={}\nformula_suggestions={}\nauthor={}\ndefault_zoom={}\nruler_units={}\nguides_center={}\nguides_edges={}\nguides_spacing={}\nguides_sizing={}\nsmart_quotes={}\nsmart_dashes={}\ncapitalize={}\nauthor_color={}\nsaved_colors={}\ntext_replacement={}\nspell_check={}\ngrammar={}\nautocorrect={}\ntoolbar_items={}\ntoolbar_mode={}\nshow_chooser={}\ndefault_font={}\ndefault_font_size={}\ndetect_lists={}\nui_scale={}\nui_layout={}\n",
+            self.show_size_while_moving, self.autocomplete_cells, self.formula_suggestions, self.author, fit_key(self.default_fit).map(str::to_string).unwrap_or_else(|| self.default_zoom.to_string()), self.ruler_units, self.guides_center, self.guides_edges, self.guides_spacing, self.guides_sizing, self.smart_quotes, self.smart_dashes, self.capitalize, self.author_color, self.saved_colors, self.text_replacement, self.spell_check, self.grammar, self.autocorrect, self.toolbar_items, self.toolbar_mode, self.show_chooser, self.default_font, self.default_font_size, self.detect_lists, self.ui_scale, self.ui_layout
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::canvas::Fit;
+
+    #[test]
+    fn default_zoom_is_a_percentage_or_a_fitting_mode() {
+        // an older settings file: a plain number
+        let s = Settings::parse("author=Me\ndefault_zoom=1.5\n");
+        assert_eq!((s.default_zoom, s.default_fit), (1.5, Fit::None));
+        assert!(s.to_text().contains("\ndefault_zoom=1.5\n"));
+        // Fit Width / Fit Page, saved and loaded
+        for (fit, key) in [(Fit::Width, "fit_width"), (Fit::Page, "fit_page")] {
+            let s = Settings { default_fit: fit, ..Settings::default() };
+            assert!(s.to_text().contains(&format!("\ndefault_zoom={key}\n")), "{}", s.to_text());
+            assert_eq!(Settings::parse(&s.to_text()).default_fit, fit);
+            assert_eq!(fit_from_key(fit_key(fit).unwrap()), Some(fit));
+        }
+        // the list's names are the toolbar zoom menu's, in its order
+        let names: Vec<&str> = DEFAULT_FITS.iter().filter_map(|f| fit_label(*f)).collect();
+        assert_eq!(names, ["Fit Width", "Fit Page"]);
+        let menu: Vec<&str> = crate::chrome::FITS.iter().copied().filter(|f| names.contains(f)).collect();
+        assert_eq!(menu, names);
+        // nonsense: the usual 125 %
+        assert_eq!(Settings::parse("default_zoom=wide").default_zoom, 1.25);
     }
 }
 
@@ -182,8 +255,8 @@ impl Look {
     /// Write the look to Letters' own file (Keydeck and the other apps keep theirs).
     pub fn save(&self) {
         let text = format!(
-            "dark={}\ncolor_theme={}\nliquid_glass={}\ntranslucent_panes={}\nclassic_look={}\nsystem_title_bar={}\ntoolbar_background={}\n",
-            self.dark, self.color_theme, self.liquid_glass, self.translucent_panes, self.classic_look, self.system_title_bar, self.toolbar_background.key()
+            "dark={}\ncolor_theme={}\nliquid_glass={}\ntranslucent_panes={}\ntranslucent_sidebar={}\nclassic_look={}\nsystem_title_bar={}\ntoolbar_background={}\n",
+            self.dark, self.color_theme, self.liquid_glass, self.translucent_panes, self.translucent_sidebar, self.classic_look, self.system_title_bar, self.toolbar_background.key()
         );
         #[cfg(target_arch = "wasm32")]
         {
@@ -208,13 +281,15 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
     }
     let mut open = true;
     let (look0, s0) = (app.look.clone(), app.settings.clone());
+    let mut theme_changed = false;
     // (the Default Font field's list: the font menu's)
     let fonts = app.canvas.tiles.font_families();
     let key = egui::Id::unique("settings-tab");
     let mut tab: usize = ctx.data(|d| d.get_temp(key)).unwrap_or(0);
-    egui::Window::new("Settings").pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).collapsible(false).resizable(false).open(&mut open).min_width(500.0).show(ctx, |ui| {
+    // (always inside the window, scrolling when taller: small windows and phones)
+    kn_ui::fitted_window(ctx, "Settings", &mut open, 520.0, |ui| {
         ui.horizontal(|ui| {
-            for (i, name) in ["General", "Rulers", "Auto-Correction"].iter().enumerate() {
+            for (i, name) in ["General", "Rulers", "Auto-Correction", #[cfg(not(target_arch = "wasm32"))] "Sync"].iter().enumerate() {
                 if ui.selectable_label(tab == i, RichText::new(*name).size(13.0)).clicked() {
                     tab = i;
                 }
@@ -224,7 +299,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
         let (l, s) = (&mut app.look, &mut app.settings);
         match tab {
             0 => {
-                egui::Grid::new("settings-general").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+                kn_ui::settings_grid(ui, "settings-general", [16.0, 8.0], |ui| {
                     ui.label("Appearance:");
                     ui.horizontal(|ui| {
                         ui.radio_value(&mut l.dark, false, "Light");
@@ -261,6 +336,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
                     ui.vertical(|ui| {
                         theme::checkbox(ui, &mut l.liquid_glass, "Glass (toolbar and inspector tabs)");
                         theme::checkbox(ui, &mut l.translucent_panes, "Translucent inspector");
+                        theme::checkbox(ui, &mut l.translucent_sidebar, "Translucent page thumbnails");
                         theme::checkbox(ui, &mut l.classic_look, "Classic look (toolbar strip)");
                     });
                     ui.end_row();
@@ -271,6 +347,9 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
                             ui.selectable_value(&mut l.toolbar_background, b, name);
                         }
                     });
+                    ui.end_row();
+                    ui.label("Theme:");
+                    ui.vertical(|ui| theme_changed |= kn_ui::usertheme::settings_ui(ui, "letters"));
                     ui.end_row();
                     ui.label("Scaling:");
                     kn_ui::scale::combo(ui, "ui-scale", &mut s.ui_scale);
@@ -316,9 +395,17 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
                     ui.label("Default Zoom:");
                     ui.horizontal(|ui| {
                         ui.label("Zoom");
-                        theme::combo("default-zoom").selected_text(format!("{:.0}%", s.default_zoom * 100.0)).show_ui(ui, |ui| {
+                        let shown = fit_label(s.default_fit).map(str::to_string).unwrap_or_else(|| format!("{:.0}%", s.default_zoom * 100.0));
+                        theme::combo("default-zoom").selected_text(shown).show_ui(ui, |ui| {
+                            // the toolbar zoom menu's fitting modes, then its percentages
+                            for f in DEFAULT_FITS {
+                                ui.selectable_value(&mut s.default_fit, f, fit_label(f).unwrap_or(""));
+                            }
                             for z in crate::chrome::ZOOMS {
-                                ui.selectable_value(&mut s.default_zoom, z, format!("{:.0}%", z * 100.0));
+                                if ui.selectable_label(s.default_fit == crate::canvas::Fit::None && s.default_zoom == z, format!("{:.0}%", z * 100.0)).clicked() {
+                                    s.default_zoom = z;
+                                    s.default_fit = crate::canvas::Fit::None;
+                                }
                             }
                         });
                     });
@@ -329,7 +416,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
                 });
             }
             1 => {
-                egui::Grid::new("settings-rulers").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+                kn_ui::settings_grid(ui, "settings-rulers", [16.0, 8.0], |ui| {
                     ui.label("Ruler Units:");
                     let names = ["Centimeters", "Inches", "Points", "Millimeters"];
                     theme::combo("ruler-units").selected_text(names[s.ruler_units as usize]).show_ui(ui, |ui| {
@@ -348,8 +435,10 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
                     ui.end_row();
                 });
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            3 => app.sync.settings_ui(ui),
             _ => {
-                egui::Grid::new("settings-autocorrect").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+                kn_ui::settings_grid(ui, "settings-autocorrect", [16.0, 8.0], |ui| {
                     ui.label("Formatting:");
                     ui.vertical(|ui| {
                         theme::checkbox(ui, &mut s.smart_quotes, "Use smart quotes “ ”");
@@ -372,7 +461,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
     });
     ctx.data_mut(|d| d.insert_temp(key, tab));
     app.show_settings = open;
-    if app.look != look0 {
+    if app.look != look0 || theme_changed {
         app.look.apply(ctx);
         app.look.save();
     }

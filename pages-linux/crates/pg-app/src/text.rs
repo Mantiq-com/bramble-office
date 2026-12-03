@@ -566,6 +566,7 @@ pub fn copy(app: &mut App, ctx: &egui::Context, cut: bool) -> bool {
 /// Paste text at the caret: Letters' own copy keeps its formatting (unless `match_style`).
 pub fn paste(app: &mut App, text: &str, match_style: bool) {
     let Some(c) = app.cursor else { return };
+    let match_style = match_style || kn_ui::clipboard::take_match_style();
     let ours = app.text_clip.clone().filter(|cl| cl.text == text.replace("\r\n", "\n") && !match_style && app.doc().is_some_and(|d| pg_core::kn_model::insert::doc_identity(d) == cl.doc));
     match ours {
         Some(clip) => {
@@ -602,6 +603,23 @@ pub fn paste(app: &mut App, text: &str, match_style: bool) {
             // a table copied in a suite app (or just a table from LibreOffice, a page): a table
             if let Some(clip) = kn_ui::clipboard::html().filter(|_| !match_style).and_then(|h| pg_core::kn_model::tableclip::table_paste(&h, text)) {
                 crate::tables::paste_new_table(app, &clip);
+                return;
+            }
+            // text copied with its formatting in another app (a word processor, a browser):
+            // its emphasis, headings, lists and links come along, in this document's styles
+            if let Some(paras) = (!match_style).then(|| kn_ui::clipboard::rich(text)).flatten() {
+                let (joined, _) = pg_core::kn_model::richpaste::joined(&paras);
+                let st = c.storage;
+                let at = c.range().0;
+                let whole_first = at == 0 || app.wb.as_ref().is_some_and(|w| w.doc.storage_text(st)[..at].ends_with(|ch: char| pg_core::body::is_para_end(ch)));
+                // (with change tracking the insertion is marked: the text arrives plain)
+                let tracking = c.owner == Owner::Body && app.wb.as_ref().is_some_and(|w| w.tracking());
+                replace_selection(app, &joined, "Paste", false);
+                let Some(w) = app.wb.as_mut().filter(|_| !tracking) else { return };
+                w.doc.begin_merge(&mut app.hist, "Paste");
+                pg_core::import::format_pasted(w, &mut app.hist, st, at, &paras, whole_first);
+                w.doc.end(&mut app.hist);
+                app.changed();
                 return;
             }
             let t = text.replace("\r\n", "\n").replace('\r', "\n");

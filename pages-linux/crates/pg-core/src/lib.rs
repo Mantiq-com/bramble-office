@@ -26,6 +26,7 @@ pub mod objects;
 pub mod paper;
 pub mod render;
 pub mod styles;
+pub mod tocnav;
 pub mod wordmode;
 
 pub use kn_format;

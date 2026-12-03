@@ -7,10 +7,10 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io' show Platform, stderr;
 import 'dart:isolate';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter/services.dart';
 
 typedef _S = Pointer<Utf8> Function();
 typedef _VS = Void Function(Pointer<Utf8>);
@@ -36,6 +36,28 @@ dynamic hubSync(String kind, String arg) {
 }
 
 Future<dynamic> hubAsync(String kind, String arg) => Isolate.run(() => hubSync(kind, arg));
+
+/// The app's synced folder (Settings > Sync; ffi.rs kd_sync over kn_sync::app_call): its
+/// account, Test Connection and a sync, `method` with `args` as JSON. It holds no document, so
+/// the slow ones run on a worker isolate with its own handle.
+dynamic syncCall(String method, Map<String, Object?> args) {
+  final lib = DynamicLibrary.open('libkn_app.so');
+  final f = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>), Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>)>('kd_sync');
+  final free = lib.lookupFunction<Void Function(Pointer<Utf8>), void Function(Pointer<Utf8>)>('kd_free_str');
+  final m = method.toNativeUtf8(), a = jsonEncode(args).toNativeUtf8();
+  try {
+    final r = f(m, a);
+    if (r == nullptr) return null;
+    final s = r.toDartString();
+    free(r);
+    return jsonDecode(s);
+  } finally {
+    malloc.free(m);
+    malloc.free(a);
+  }
+}
+
+Future<dynamic> syncAsync(String method, Map<String, Object?> args) => Isolate.run(() => syncCall(method, args));
 
 /// Pixels drawn on a worker isolate of its own, so the UI thread never waits for them: a
 /// slide's dynamic background (ffi.rs kd_motion_draw: just the background kd_motion_handle
@@ -124,6 +146,7 @@ class Engine {
   late final _text = _lib.lookupFunction<_VS, _DS>('kd_text');
   late final _key = _lib.lookupFunction<Void Function(Pointer<Utf8>, Bool, Bool, Bool), void Function(Pointer<Utf8>, bool, bool, bool)>('kd_key');
   late final _paste = _lib.lookupFunction<_VS, _DS>('kd_paste');
+  late final _pasteHtml = _lib.lookupFunction<Void Function(Pointer<Utf8>, Pointer<Utf8>), void Function(Pointer<Utf8>, Pointer<Utf8>)>('kd_paste_html');
   late final _copied = _lib.lookupFunction<_S, Pointer<Utf8> Function()>('kd_copied');
   late final _menus = _lib.lookupFunction<_S, Pointer<Utf8> Function()>('kd_menus');
   late final _run = _lib.lookupFunction<_VS, _DS>('kd_run');
@@ -301,7 +324,9 @@ class Engine {
   // ---- typing ----
   void text(String s) => _str(s, _text);
   void key(String name, {bool shift = false, bool ctrl = false, bool alt = false}) => _str(name, (p) => _key(p, shift, ctrl, alt));
-  void paste(String s) => _str(s, _paste);
+  /// Edit > Paste of [s], with [html], the clipboard's rich text beside it (`clipboardHtml`):
+  /// its bold, italic, lists… come along, as on the desktop.
+  void paste(String s, {String? html}) => html == null || html.isEmpty ? _str(s, _paste) : _str(s, (t) => _str(html, (h) => _pasteHtml(t, h)));
   String? copied() {
     final p = _copied();
     return p == nullptr ? null : _take(p);
@@ -389,4 +414,14 @@ class Engine {
   /// when the show isn't playing.
   Map<String, dynamic>? playStatus() => _json(_playStatus()) as Map<String, dynamic>?;
   void playStop() => _playStop();
+}
+
+/// The HTML the system clipboard holds beside its text (Android: a page or a document copied
+/// with its formatting, read by MainActivity), for Paste; null when it holds none.
+Future<String?> clipboardHtml() async {
+  try {
+    return await const MethodChannel('app.bramble.keydeck/open').invokeMethod<String>('clipHtml');
+  } catch (_) {
+    return null;
+  }
 }

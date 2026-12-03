@@ -200,11 +200,13 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
     }
     let mut open = true;
     let (look0, s0) = (app.look.clone(), app.settings.clone());
+    let mut theme_changed = false;
     let key = egui::Id::unique("settings-tab");
     let mut tab: usize = ctx.data(|d| d.get_temp(key)).unwrap_or(0);
-    egui::Window::new("Settings").pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).collapsible(false).resizable(false).open(&mut open).min_width(500.0).show(ctx, |ui| {
+    // (always inside the window, scrolling when taller: small windows and phones)
+    kn_ui::fitted_window(ctx, "Settings", &mut open, 520.0, |ui| {
         ui.horizontal(|ui| {
-            for (i, name) in ["General", "Rulers", "Auto-Correction"].iter().enumerate() {
+            for (i, name) in ["General", "Rulers", "Auto-Correction", #[cfg(not(target_arch = "wasm32"))] "Sync"].iter().enumerate() {
                 if ui.selectable_label(tab == i, RichText::new(*name).size(13.0)).clicked() {
                     tab = i;
                 }
@@ -214,7 +216,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
         let (l, s) = (&mut app.look, &mut app.settings);
         match tab {
             0 => {
-                egui::Grid::new("settings-general").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+                kn_ui::settings_grid(ui, "settings-general", [16.0, 8.0], |ui| {
                     ui.label("Appearance:");
                     ui.horizontal(|ui| {
                         ui.radio_value(&mut l.dark, false, "Light");
@@ -253,6 +255,9 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
                         theme::checkbox(ui, &mut l.translucent_panes, "Translucent inspector");
                         theme::checkbox(ui, &mut l.classic_look, "Classic look (toolbar strip)");
                     });
+                    ui.end_row();
+                    ui.label("Theme:");
+                    ui.vertical(|ui| theme_changed |= kn_ui::usertheme::settings_ui(ui, "values"));
                     ui.end_row();
                     ui.label("Scaling:");
                     kn_ui::scale::combo(ui, "ui-scale", &mut s.ui_scale);
@@ -296,7 +301,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
                 });
             }
             1 => {
-                egui::Grid::new("settings-rulers").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+                kn_ui::settings_grid(ui, "settings-rulers", [16.0, 8.0], |ui| {
                     ui.label("Ruler Units:");
                     let names = ["Points", "Inches", "Centimeters", "Percent"];
                     theme::combo("ruler-units").selected_text(names[s.ruler_units as usize]).show_ui(ui, |ui| {
@@ -315,8 +320,10 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
                     ui.end_row();
                 });
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            3 => app.sync.settings_ui(ui),
             _ => {
-                egui::Grid::new("settings-autocorrect").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+                kn_ui::settings_grid(ui, "settings-autocorrect", [16.0, 8.0], |ui| {
                     ui.label("Formatting:");
                     ui.vertical(|ui| {
                         theme::checkbox(ui, &mut s.smart_quotes, "Use smart quotes “ ”");
@@ -338,7 +345,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
     });
     ctx.data_mut(|d| d.insert_temp(key, tab));
     app.show_settings = open;
-    if app.look != look0 {
+    if app.look != look0 || theme_changed {
         app.look.apply(ctx);
         app.look.save();
     }

@@ -7,45 +7,12 @@ use kn_model::edit::History;
 
 use crate::Pages;
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct RunFmt {
-    pub bold: bool,
-    pub italic: bool,
-    pub underline: bool,
-    pub strike: bool,
-    pub size: Option<f32>,
-    pub color: Option<kn_model::Color>,
-    pub font: Option<String>,
-    pub script: i8,
-    pub link: Option<String>,
-    /// 1 all caps, 2 small caps (shown so; the text keeps its own case).
-    pub caps: u8,
-    /// Extra space after each character (Word's w:spacing), points.
-    pub spacing: Option<f32>,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct InPara {
-    /// Pages paragraph style name ("Body", "Heading"…).
-    pub style: String,
-    /// Bullet (false) or numbered (true) list, and level.
-    pub list: Option<(bool, u32)>,
-    pub runs: Vec<(String, RunFmt)>,
-    pub page_break_after: bool,
-    pub align: Option<kn_model::Align>,
-    /// Pictures (bytes, name) shown in this paragraph.
-    pub images: Vec<(Vec<u8>, String)>,
-}
-
-impl InPara {
-    fn text(&self) -> String {
-        self.runs.iter().map(|r| r.0.as_str()).collect()
-    }
-}
+pub use kn_model::richtext::{from_html, from_rtf, InPara, RunFmt};
 
 /// Write paragraphs into a new Blank document.
 pub fn build(paras: &[InPara]) -> Pages {
     let mut p = Pages::new_blank(false);
+    crate::tocnav::list_heading_styles(&mut p.doc);
     let Some(body) = p.body_storage() else { return p };
     let mut h = History::default();
     p.doc.begin(&mut h, "Import");
@@ -137,6 +104,74 @@ pub fn build(paras: &[InPara]) -> Pages {
     p.doc.end(&mut h);
     p.doc.dirty = true;
     p
+}
+
+/// Formatted text from another app, just put into `storage` at byte `at` as
+/// `kn_model::richpaste::joined` writes it: its emphasis and links, its headings as the
+/// document's own Heading styles, its lists as the Bullet / Numbered list styles with their
+/// levels, its alignment.  Body paragraphs keep the style of where they land.  `whole_first`:
+/// the first paragraph starts a paragraph of the document (else it joins the line it is in and
+/// only its characters are formatted).
+pub fn format_pasted(p: &mut Pages, h: &mut History, storage: kn_format::ObjId, at: usize, paras: &[InPara], whole_first: bool) {
+    let (_, starts) = kn_model::richpaste::joined(paras);
+    let lists = crate::edit::list_styles(&p.doc);
+    let bullet = lists.iter().find(|l| l.1 == "Bullet").map(|l| l.0);
+    let numbered = lists.iter().find(|l| l.1 == "Numbered").map(|l| l.0);
+    for (i, (para, start)) in paras.iter().zip(&starts).enumerate() {
+        let at = at + start;
+        let mut off = at;
+        for (t, f) in &para.runs {
+            let len = t.replace(['\n', '\r'], "\u{2028}").len();
+            if (f.bold || f.italic || f.underline || f.strike || f.script != 0) && len > 0 {
+                crate::edit::set_char_props(&mut p.doc, h, storage, off, off + len, &|cp| {
+                    if f.bold {
+                        cp.set_bool("bold", true);
+                    }
+                    if f.italic {
+                        cp.set_bool("italic", true);
+                    }
+                    if f.underline {
+                        cp.set_enum("underline", "kSingleUnderline");
+                    }
+                    if f.strike {
+                        cp.set_enum("strikethru", "kSingleStrikethru");
+                    }
+                    if f.script != 0 {
+                        cp.set_enum("superscript", if f.script > 0 { "kSuperscript" } else { "kSubscript" });
+                    }
+                });
+            }
+            if let Some(url) = f.link.as_deref().filter(|_| len > 0) {
+                p.add_link(h, storage, off, off + len, url);
+            }
+            off += len;
+        }
+        if i == 0 && !whole_first {
+            continue;
+        }
+        if para.style != "Body" && !para.style.is_empty() {
+            if let Some(s) = crate::edit::para_style_named(&p.doc, &para.style) {
+                crate::edit::set_para_style(&mut p.doc, h, storage, at, at, s);
+            }
+        }
+        if let Some((num, level)) = para.list {
+            if let Some(l) = if num { numbered } else { bullet } {
+                crate::edit::set_list_style(&mut p.doc, h, storage, at, at, Some(l));
+                if level > 0 {
+                    crate::edit::change_level(&mut p.doc, h, storage, at, at, level as i32);
+                }
+            }
+        }
+        if let Some(a) = para.align {
+            let v = match a {
+                kn_model::Align::Right => "TATvalue1",
+                kn_model::Align::Center => "TATvalue2",
+                kn_model::Align::Justify => "TATvalue3",
+                _ => "TATvalue0",
+            };
+            crate::edit::set_para_props(&mut p.doc, h, storage, at, at, &|pp| pp.set_enum("alignment", v));
+        }
+    }
 }
 
 /// Plain text: one paragraph per line; form feeds are page breaks.
@@ -257,207 +292,6 @@ pub fn from_markdown(s: &str) -> Vec<InPara> {
         }
     }
     flush(&mut out, &mut para);
-    out
-}
-
-/// A small RTF reader: text, paragraphs, line / page breaks, bold, italic, underline,
-/// strikethrough, sizes, colours, super/subscript; tables become tab-separated lines.
-pub fn from_rtf(s: &str) -> Vec<InPara> {
-    #[derive(Clone)]
-    struct St {
-        f: RunFmt,
-        skip: bool,
-    }
-    let mut out = Vec::new();
-    let mut cur = InPara { style: "Body".into(), ..Default::default() };
-    let mut stack: Vec<St> = vec![St { f: RunFmt::default(), skip: false }];
-    let mut colors: Vec<kn_model::Color> = Vec::new();
-    let mut in_colortbl = false;
-    let mut col = (0u8, 0u8, 0u8);
-    let b = s.as_bytes();
-    let mut i = 0;
-    let mut text = String::new();
-    let mut uc_skip = 0usize;
-    macro_rules! push_text {
-        () => {
-            if !text.is_empty() {
-                let f = stack.last().unwrap().f.clone();
-                cur.runs.push((std::mem::take(&mut text), f));
-            }
-        };
-    }
-    while i < b.len() {
-        let c = b[i];
-        match c {
-            b'{' => {
-                push_text!();
-                let top = stack.last().cloned().unwrap();
-                stack.push(top);
-                i += 1;
-                // destinations we skip
-                let rest = &s[i..];
-                if rest.starts_with("\\*") || ["\\fonttbl", "\\stylesheet", "\\info", "\\pict", "\\header", "\\footer", "\\listtable", "\\listoverridetable", "\\generator"].iter().any(|d| rest.starts_with(d)) {
-                    stack.last_mut().unwrap().skip = true;
-                }
-                if rest.starts_with("\\colortbl") {
-                    in_colortbl = true;
-                }
-            }
-            b'}' => {
-                push_text!();
-                if stack.len() > 1 {
-                    stack.pop();
-                }
-                in_colortbl = false;
-                i += 1;
-            }
-            b'\\' => {
-                i += 1;
-                if i >= b.len() {
-                    break;
-                }
-                let n = b[i];
-                if n == b'\'' {
-                    if let Some(h) = s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok()) {
-                        if !stack.last().unwrap().skip && uc_skip == 0 {
-                            text.push(if h < 0x80 { h as char } else { char::from_u32(match h { 0x91 => 0x2018, 0x92 => 0x2019, 0x93 => 0x201C, 0x94 => 0x201D, 0x96 => 0x2013, 0x97 => 0x2014, 0x85 => 0x2026, v => v as u32 }).unwrap_or('?') });
-                        }
-                        uc_skip = uc_skip.saturating_sub(1);
-                    }
-                    i += 3;
-                    continue;
-                }
-                if !n.is_ascii_alphabetic() {
-                    if !stack.last().unwrap().skip && matches!(n, b'\\' | b'{' | b'}') {
-                        text.push(n as char);
-                    }
-                    if n == b'~' && !stack.last().unwrap().skip {
-                        text.push('\u{a0}');
-                    }
-                    i += 1;
-                    continue;
-                }
-                let start = i;
-                while i < b.len() && b[i].is_ascii_alphabetic() {
-                    i += 1;
-                }
-                let word = &s[start..i];
-                let nstart = i;
-                if i < b.len() && (b[i] == b'-' || b[i].is_ascii_digit()) {
-                    i += 1;
-                    while i < b.len() && b[i].is_ascii_digit() {
-                        i += 1;
-                    }
-                }
-                let num: Option<i32> = s[nstart..i].parse().ok();
-                if i < b.len() && b[i] == b' ' {
-                    i += 1;
-                }
-                let skip = stack.last().unwrap().skip;
-                if in_colortbl {
-                    match word {
-                        "red" => col.0 = num.unwrap_or(0) as u8,
-                        "green" => col.1 = num.unwrap_or(0) as u8,
-                        "blue" => {
-                            col.2 = num.unwrap_or(0) as u8;
-                            colors.push(kn_model::Color { r: f32::from(col.0) / 255.0, g: f32::from(col.1) / 255.0, b: f32::from(col.2) / 255.0, a: 1.0 });
-                        }
-                        _ => {}
-                    }
-                    continue;
-                }
-                if skip {
-                    continue;
-                }
-                let on = num != Some(0);
-                match word {
-                    "par" | "row" => {
-                        push_text!();
-                        out.push(std::mem::replace(&mut cur, InPara { style: "Body".into(), ..Default::default() }));
-                    }
-                    "line" => text.push('\n'),
-                    "tab" | "cell" => text.push('\t'),
-                    "page" => {
-                        push_text!();
-                        cur.page_break_after = true;
-                    }
-                    "b" => {
-                        push_text!();
-                        stack.last_mut().unwrap().f.bold = on;
-                    }
-                    "i" => {
-                        push_text!();
-                        stack.last_mut().unwrap().f.italic = on;
-                    }
-                    "ul" => {
-                        push_text!();
-                        stack.last_mut().unwrap().f.underline = on;
-                    }
-                    "ulnone" => {
-                        push_text!();
-                        stack.last_mut().unwrap().f.underline = false;
-                    }
-                    "strike" => {
-                        push_text!();
-                        stack.last_mut().unwrap().f.strike = on;
-                    }
-                    "super" => {
-                        push_text!();
-                        stack.last_mut().unwrap().f.script = 1;
-                    }
-                    "sub" => {
-                        push_text!();
-                        stack.last_mut().unwrap().f.script = -1;
-                    }
-                    "nosupersub" => {
-                        push_text!();
-                        stack.last_mut().unwrap().f.script = 0;
-                    }
-                    "fs" => {
-                        push_text!();
-                        stack.last_mut().unwrap().f.size = num.map(|n| n as f32 / 2.0);
-                    }
-                    "cf" => {
-                        push_text!();
-                        stack.last_mut().unwrap().f.color = num.and_then(|n| colors.get((n as usize).wrapping_sub(1)).copied());
-                    }
-                    "plain" => {
-                        push_text!();
-                        stack.last_mut().unwrap().f = RunFmt::default();
-                    }
-                    "qc" => cur.align = Some(kn_model::Align::Center),
-                    "qr" => cur.align = Some(kn_model::Align::Right),
-                    "qj" => cur.align = Some(kn_model::Align::Justify),
-                    "u" => {
-                        if let Some(v) = num {
-                            let v = if v < 0 { v + 65536 } else { v } as u32;
-                            if let Some(ch) = char::from_u32(v) {
-                                text.push(ch);
-                            }
-                            uc_skip = 1;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            b'\r' | b'\n' => i += 1,
-            _ => {
-                let ch = s[i..].chars().next().unwrap();
-                if !stack.last().unwrap().skip {
-                    if uc_skip > 0 && ch == '?' {
-                        uc_skip -= 1;
-                    } else {
-                        text.push(ch);
-                    }
-                }
-                i += ch.len_utf8();
-            }
-        }
-    }
-    push_text!();
-    if !cur.runs.is_empty() {
-        out.push(cur);
-    }
     out
 }
 
@@ -649,108 +483,6 @@ fn from_docx_reader<R: std::io::Read + std::io::Seek>(r: R) -> Result<Vec<InPara
         }
     }
     Ok(out)
-}
-
-/// A small HTML reader: paragraphs, headings, lists, line breaks, bold / italic / underline,
-/// links.
-pub fn from_html(s: &str) -> Vec<InPara> {
-    let mut out = Vec::new();
-    let mut cur = InPara { style: "Body".into(), ..Default::default() };
-    let mut f = RunFmt::default();
-    let mut lists: Vec<bool> = Vec::new();
-    let mut text = String::new();
-    let mut i = 0;
-    let b = s;
-    let mut skip = 0;
-    let flush_text = |cur: &mut InPara, text: &mut String, f: &RunFmt| {
-        let t = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let lead = text.starts_with(char::is_whitespace) && !cur.runs.is_empty();
-        let trail = text.ends_with(char::is_whitespace) && !t.is_empty();
-        if !t.is_empty() {
-            cur.runs.push((format!("{}{}{}", if lead { " " } else { "" }, t, if trail { " " } else { "" }), f.clone()));
-        }
-        text.clear();
-    };
-    let ent = |t: &str| t.replace("&nbsp;", "\u{a0}").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&");
-    while i < b.len() {
-        if b[i..].starts_with('<') {
-            let Some(end) = b[i..].find('>').map(|e| i + e) else { break };
-            let tag = &b[i + 1..end];
-            let closing = tag.starts_with('/');
-            let name: String = tag.trim_start_matches('/').chars().take_while(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
-            i = end + 1;
-            if matches!(name.as_str(), "script" | "style" | "head" | "title") {
-                if closing { skip = 0 } else { skip = 1 }
-                continue;
-            }
-            if skip > 0 {
-                continue;
-            }
-            match (name.as_str(), closing) {
-                ("p" | "div" | "li" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "tr", _) => {
-                    flush_text(&mut cur, &mut text, &f);
-                    if !cur.runs.is_empty() {
-                        out.push(std::mem::replace(&mut cur, InPara { style: "Body".into(), ..Default::default() }));
-                    }
-                    if !closing {
-                        cur.style = match name.as_str() {
-                            "h1" => "Title".into(),
-                            "h2" => "Heading".into(),
-                            "h3" => "Heading 2".into(),
-                            "h4" | "h5" | "h6" => "Heading 3".into(),
-                            _ => "Body".into(),
-                        };
-                        if name == "li" {
-                            cur.list = lists.last().map(|n| (*n, lists.len().saturating_sub(1) as u32));
-                        }
-                    }
-                }
-                ("br", _) => text.push('\n'),
-                ("ul", false) => lists.push(false),
-                ("ol", false) => lists.push(true),
-                ("ul" | "ol", true) => {
-                    lists.pop();
-                }
-                ("b" | "strong", c) => {
-                    flush_text(&mut cur, &mut text, &f);
-                    f.bold = !c;
-                }
-                ("i" | "em", c) => {
-                    flush_text(&mut cur, &mut text, &f);
-                    f.italic = !c;
-                }
-                ("u", c) => {
-                    flush_text(&mut cur, &mut text, &f);
-                    f.underline = !c;
-                }
-                ("s" | "strike" | "del", c) => {
-                    flush_text(&mut cur, &mut text, &f);
-                    f.strike = !c;
-                }
-                ("td" | "th", true) => text.push('\t'),
-                ("a", false) => {
-                    flush_text(&mut cur, &mut text, &f);
-                    f.link = tag.split("href=").nth(1).map(|h| h.trim_start_matches(['"', '\'']).split(['"', '\'']).next().unwrap_or("").to_string());
-                }
-                ("a", true) => {
-                    flush_text(&mut cur, &mut text, &f);
-                    f.link = None;
-                }
-                _ => {}
-            }
-        } else {
-            let next = b[i..].find('<').map(|n| i + n).unwrap_or(b.len());
-            if skip == 0 {
-                text.push_str(&ent(&b[i..next]));
-            }
-            i = next;
-        }
-    }
-    flush_text(&mut cur, &mut text, &f);
-    if !cur.runs.is_empty() {
-        out.push(cur);
-    }
-    out
 }
 
 /// Open a .txt / .md / .rtf / .docx / .html file as a new (untitled) document.

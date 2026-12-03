@@ -437,16 +437,22 @@ fn settings_state(app: &App) -> Value {
         "title": "Settings",
         "android": cfg!(target_os = "android"),
         "windows": cfg!(target_os = "windows"),
+        // Theme: a custom theme file (None, then the themes folder's), as desktop's picker
+        "custom_themes": kn_ui::usertheme::picker().0.into_iter().map(|(p, n)| json!([p, n])).collect::<Vec<_>>(),
+        "custom_theme": kn_ui::usertheme::picker().1,
         "themes": themes,
         "themeName": theme_name,
         "backgrounds": kn_ui::glass::ToolbarBackground::ALL.iter().map(|(b, n)| json!([b.key(), n])).collect::<Vec<_>>(),
         "scales": std::iter::once(0).chain(kn_ui::scale::CHOICES).map(|p| json!([p, if p == 0 { "Default".to_string() } else { format!("{p}%") }])).collect::<Vec<_>>(),
         "layouts": kn_ui::form::CHOICES.iter().map(|(v, n)| json!([v, n])).collect::<Vec<_>>(),
         "zooms": crate::chrome::ZOOMS,
+        // Default Zoom's fitting modes, listed before the percentages: [key, name]
+        "fits": crate::settings::DEFAULT_FITS.iter().map(|f| json!([crate::settings::fit_key(*f), crate::settings::fit_label(*f)])).collect::<Vec<_>>(),
         "dark": l.dark,
         "color_theme": l.color_theme,
         "liquid_glass": l.liquid_glass,
         "translucent_panes": l.translucent_panes,
+        "translucent_sidebar": l.translucent_sidebar,
         "classic_look": l.classic_look,
         "system_title_bar": l.system_title_bar,
         "toolbar_background": l.toolbar_background.key(),
@@ -460,6 +466,7 @@ fn settings_state(app: &App) -> Value {
         "fonts": app.canvas.tiles.font_families(),
         "default_font_size": s.default_font_size,
         "default_zoom": s.default_zoom,
+        "default_fit": crate::settings::fit_key(s.default_fit).unwrap_or("none"),
         "author": s.author,
         "ruler_units": s.ruler_units,
         "guides_center": s.guides_center,
@@ -487,10 +494,17 @@ fn set_setting(app: &mut App, ctx: &egui::Context, field: &str, v: &Value) {
     let (l, s) = (&mut app.look, &mut app.settings);
     match field {
         "close" => app.show_settings = false,
+        "custom_theme" => {
+            if kn_ui::usertheme::pick("letters", &st) {
+                app.look.apply(ctx);
+            }
+            return;
+        }
         "dark" => l.dark = b,
         "color_theme" => l.color_theme = st,
         "liquid_glass" => l.liquid_glass = b,
         "translucent_panes" => l.translucent_panes = b,
+        "translucent_sidebar" => l.translucent_sidebar = b,
         "classic_look" => l.classic_look = b,
         "system_title_bar" => l.system_title_bar = b,
         "toolbar_background" => {
@@ -505,7 +519,12 @@ fn set_setting(app: &mut App, ctx: &egui::Context, field: &str, v: &Value) {
         "show_chooser" => s.show_chooser = b,
         "default_font" => s.default_font = st,
         "default_font_size" => s.default_font_size = (n as f32).clamp(6.0, 96.0),
-        "default_zoom" => s.default_zoom = n as f32,
+        // (a percentage chosen: no fitting mode)
+        "default_zoom" => {
+            s.default_zoom = n as f32;
+            s.default_fit = crate::canvas::Fit::None;
+        }
+        "default_fit" => s.default_fit = crate::settings::fit_from_key(&st).unwrap_or(crate::canvas::Fit::None),
         "author" => s.author = st,
         "ruler_units" => s.ruler_units = (n as u8).min(3),
         "guides_center" => s.guides_center = b,

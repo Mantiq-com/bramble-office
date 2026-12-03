@@ -12,10 +12,12 @@ import 'package:path_provider/path_provider.dart';
 import 'app.dart';
 import 'engine.dart';
 import 'model.dart';
+import 'session.dart';
 import 'state.dart';
 import 'sync.dart';
 import 'test_snap.dart';
 import 'theme.dart';
+import 'user_theme.dart';
 
 final appShot = GlobalKey();
 
@@ -43,6 +45,9 @@ Future<void> main() async {
   final engine = Engine();
   final state = AppState(engine, home);
   state.settings.load(home);
+  // custom themes: the examples put in the themes folder once, and the one chosen last
+  await UserTheme.installExamples('$home/themes');
+  if (state.settings.customTheme.isNotEmpty) UserTheme.active = UserTheme.load(state.settings.customTheme);
   await _open(engine, state, dir);
   // sample notes for test builds (NOTES_DEMO=1, or a `demo` file in the app's external folder)
   var demo = Platform.environment['NOTES_DEMO'] == '1';
@@ -67,6 +72,10 @@ Future<void> main() async {
   await state.reload();
   state.sync = SyncRunner(state)..start();
   state.place = state.defaultPlace;
+  // back on the note the app was left at (session.dart)
+  final sessionFile = File('$home/session.json');
+  resumeSession(state, readSession(sessionFile));
+  SessionKeeper(state, sessionFile).start();
   // (the automated checks: NOTES_OPEN=<a note's title> opens it)
   final open = Platform.environment['NOTES_OPEN'];
   if (open != null) {

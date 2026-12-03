@@ -365,7 +365,7 @@ pub fn print_setup(app: &mut App, ctx: &egui::Context) {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             export = ui.button("Export PDF…").clicked();
-            print = ui.add(egui::Button::new(egui::RichText::new("Print").color(egui::Color32::WHITE)).fill(kn_ui::theme::ACCENT())).clicked();
+            print = ui.add(egui::Button::new(egui::RichText::new("Print").color(kn_ui::usertheme::color("selection-text", egui::Color32::WHITE))).fill(kn_ui::theme::ACCENT())).clicked();
         });
     });
     if p != before {

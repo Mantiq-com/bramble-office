@@ -1457,10 +1457,12 @@ fn sync(store: &mut Store, s: &Settings, force: Force, progress: &Reporter) -> R
     // ---- each note compared, merged; what to send is gathered and sent after ----
     progress.phase(Phase::Merging, 0, 0);
     let mut incoming: Vec<Note> = Vec::new();
-    let mut erase: Vec<String> = Vec::new();
+    // notes another device deleted for good: (id, its tombstone's hash and tag)
+    let mut trash: Vec<(String, String, String)> = Vec::new();
     let mut jobs: Vec<Job> = Vec::new();
-    // the notes deleted for good here: the only ones whose absence sends a tombstone
+    // the notes the user deleted for good on this device: the only ones whose absence sends a tombstone
     let erased_here = store.erased_ids();
+    let index = store.index_folder().to_path_buf();
     let job_of = |id: &str, key: &str, n: &Note, j: Value, files: Files, hash: String| Job::Note { id: id.to_string(), key: key.to_string(), j, files, hash, title: n.title.clone() };
     for id in ids {
         let known = state.notes.get(&id).cloned();
@@ -1517,8 +1519,12 @@ fn sync(store: &mut Store, s: &Settings, force: Force, progress: &Reporter) -> R
                     continue;
                 }
                 if here.is_some() {
-                    erase.push(id.clone());
+                    // never erased here: the note goes to Recently Deleted (kept 30 days, can be
+                    // recovered; a recovery is sent back as an edit, over the tombstone)
+                    trash.push((id.clone(), theirs_hash.clone(), theirs_tag.clone()));
                     rep.removed += 1;
+                } else {
+                    crate::store::log_event(&index, "tombstone received (sync), note not here", &id);
                 }
                 state.notes.insert(id.clone(), ("deleted".into(), theirs_hash, theirs_tag));
                 continue;
@@ -1569,7 +1575,7 @@ fn sync(store: &mut Store, s: &Settings, force: Force, progress: &Reporter) -> R
             continue;
         }
         if theirs.is_none() {
-            if let Some(k) = &known {
+            if known.is_some() {
                 // gone from the server: never a deletion (other devices delete with a
                 // tombstone), more likely an incomplete listing; the note is kept and sent again
                 if here.is_none() {
@@ -1601,16 +1607,22 @@ fn sync(store: &mut Store, s: &Settings, force: Force, progress: &Reporter) -> R
     }
     // what came in is written here before anything goes out (the state, saved as sending goes,
     // then never says a note is in step that isn't)
-    if !erase.is_empty() {
-        for id in &erase {
-            store.erase_note(id)?;
-        }
+    for (id, _, _) in &trash {
+        store.trash_from_remote(id, "sync")?;
     }
     if !incoming.is_empty() {
         store.put_synced_notes(&incoming)?;
     }
     // remember the change keys of what was just written here (and of the copies, sent next)
     let keys = store.change_keys()?;
+    // a note put in Recently Deleted for another device's tombstone: in step as it is now (not
+    // sent back), until it's changed here (recovered, edited)
+    for (id, _, tag) in &trash {
+        if let (Some(k), Ok(n)) = (keys.get(id), store.note(id)) {
+            let (j, _) = note_json(&n);
+            state.notes.insert(id.clone(), (k.clone(), fingerprint(j.to_string().as_bytes()), tag.clone()));
+        }
+    }
     for n in &incoming {
         if let (Some(v), Some(k)) = (state.notes.get_mut(&n.id), keys.get(&n.id)) {
             if v.0.is_empty() {
@@ -1695,6 +1707,7 @@ fn sync(store: &mut Store, s: &Settings, force: Force, progress: &Reporter) -> R
                     }
                     Job::Tombstone { id } => {
                         progress.started(id);
+                        crate::store::log_event(&index, "tombstone sent (sync): erased here by the user", id);
                         let tag = dav.put(&format!("{root}/notes/{id}.json"), tombstone_json(id).to_string().into_bytes())?;
                         let _ = std::fs::remove_file(base_path(&lib_dir, id));
                         let mut sh = lock()?;

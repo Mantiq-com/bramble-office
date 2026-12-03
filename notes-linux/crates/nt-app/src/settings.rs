@@ -208,6 +208,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     }
     let mut open = true;
     let (look0, s0) = (app.look.clone(), app.settings.clone());
+    let mut theme_changed = false;
     let key = egui::Id::new("settings-tab");
     let mut tab: usize = ctx.data(|d| d.get_temp(key)).unwrap_or(0);
     let accounts: Vec<(String, String)> = app.library.accounts.iter().map(|a| (a.id.clone(), crate::app::account_label(a))).collect();
@@ -222,13 +223,13 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     // the window is too short, the content scrolls instead of its last rows being cut off)
     let inner = kn_ui::winframe::inner_rect(ctx).shrink(8.0);
     let max_h = (inner.height() - 48.0).max(120.0);
-    let shown = egui::Window::new("Notes Settings").pivot(egui::Align2::CENTER_TOP).default_pos(inner.center_top() + vec2(0.0, 52.0)).constrain_to(inner).collapsible(false).resizable(false).open(&mut open).min_width(540.0).max_width(540.0).show(ctx, |ui| {
+    let shown = egui::Window::new("Notes Settings").pivot(egui::Align2::CENTER_TOP).default_pos(inner.center_top() + vec2(0.0, 52.0)).constrain_to(inner).collapsible(false).resizable(false).open(&mut open).min_width(540.0_f32.min(inner.width() - 16.0)).max_width(540.0_f32.min(inner.width() - 16.0)).show(ctx, |ui| {
         egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
             ui.horizontal(|ui| {
                 // (the selected tab as Letters': the accent, white text; Notes' paler selection colour
                 // is for text)
                 ui.visuals_mut().selection.bg_fill = theme::ACCENT();
-                ui.visuals_mut().selection.stroke.color = egui::Color32::WHITE;
+                ui.visuals_mut().selection.stroke.color = kn_ui::usertheme::color("selection-text", egui::Color32::WHITE);
                 for (i, name) in ["General", "Appearance", "Sync"].iter().enumerate() {
                     if ui.selectable_label(tab == i, RichText::new(*name).size(13.0)).clicked() {
                         tab = i;
@@ -456,7 +457,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     sy.save();
                 }
             } else {
-                egui::Grid::new("settings-look").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
+                kn_ui::settings_grid(ui, "settings-look", [16.0, 10.0], |ui| {
                     ui.label(RichText::new("Appearance:").font(look::regular(13.0)));
                     ui.horizontal(|ui| {
                         ui.radio_value(&mut l.dark, false, "Light");
@@ -492,6 +493,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         theme::checkbox(ui, &mut l.liquid_glass, "Glass (toolbar buttons)");
                         theme::checkbox(ui, &mut l.translucent_panes, "Translucent panes");
                     });
+                    ui.end_row();
+                    ui.label(RichText::new("Theme:").font(look::regular(13.0)));
+                    ui.vertical(|ui| theme_changed |= kn_ui::usertheme::settings_ui(ui, "bramble-notes"));
                     ui.end_row();
                     ui.label(RichText::new("Scaling:").font(look::regular(13.0)));
                     kn_ui::scale::combo(ui, "ui-scale", &mut s.ui_scale);
@@ -557,7 +561,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     }
     ctx.data_mut(|d| d.insert_temp(key, tab));
     app.show_settings = open;
-    if app.look != look0 {
+    if app.look != look0 || theme_changed {
         app.look.apply(ctx);
         app.look.save();
     }

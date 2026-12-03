@@ -265,7 +265,7 @@ fn settings(url: &str) -> Settings {
 }
 
 fn texts(st: &Store) -> Vec<(String, String)> {
-    let mut v: Vec<(String, String)> = st.library().unwrap().notes.iter().map(|n| (n.id.clone(), n.body.text())).collect();
+    let mut v: Vec<(String, String)> = st.library().unwrap().notes.iter().filter(|n| !n.deleted).map(|n| (n.id.clone(), n.body.text())).collect();
     v.sort();
     v
 }
@@ -437,12 +437,13 @@ fn scenario(name: &str, url: &str, server_files: impl Fn() -> Vec<Vec<u8>>, requ
     }
     assert_eq!(texts(&a), texts(&b));
 
-    // deleted for good on one side: gone on the other
+    // deleted for good on one side: in Recently Deleted on the other (never erased by sync)
     a.erase_note(&n1.id).unwrap();
     sync::sync_now(&mut a, &s, Force::None).unwrap();
     let r = sync::sync_now(&mut b, &s, Force::None).unwrap();
     assert_eq!(r.removed, 1, "{r:?}");
-    assert!(b.note(&n1.id).is_err());
+    assert!(b.note(&n1.id).unwrap().deleted);
+    assert!(!b.erased_ids().contains(&n1.id));
     // the server keeps a tombstone (so a device that never saw the note learns it too)
     assert!(server_files().iter().any(|f| String::from_utf8_lossy(f).contains(&format!("\"deleted\":true,\"id\":\"{}\"", n1.id))));
     // deleted on one side while edited on the other: the edit wins
@@ -496,17 +497,19 @@ fn native_libraries_sync_as_files() {
     // received by sync: in b's index and b's files alike
     assert!(b.note(&n.id).unwrap().body.text().contains("jelly"));
     assert!(dir.join(format!("b/notes/{}.json", n.id)).is_file());
-    // erased on b: a tombstone in b's files, then gone from a
+    // erased on b: a tombstone in b's files; on a, in Recently Deleted (its file the note, there)
     b.erase_note(&n.id).unwrap();
+    let t: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join(format!("b/notes/{}.json", n.id))).unwrap()).unwrap();
+    assert_eq!(t["deleted"], true);
     sync::sync_now(&mut b, &s, Force::None).unwrap();
     sync::sync_now(&mut a, &s, Force::None).unwrap();
-    assert!(a.note(&n.id).is_err());
+    assert!(a.note(&n.id).unwrap().deleted);
     let t: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join(format!("a/notes/{}.json", n.id))).unwrap()).unwrap();
-    assert_eq!(t["deleted"], true);
+    assert_eq!(t["note"]["deleted"], true);
     drop((a, b));
-    // and they stay so when reopened
+    // and it stays so when reopened
     let a = Store::open_library(&dir.join("a")).unwrap();
-    assert!(a.note(&n.id).is_err());
+    assert!(a.note(&n.id).unwrap().deleted);
 }
 
 #[test]
@@ -825,4 +828,87 @@ fn progress_moves_within_a_big_file() {
     let last = seen.iter().filter(|p| p.phase == sync::Phase::Downloading).last().unwrap();
     assert_eq!(last.bytes_done, last.bytes_total);
     assert_eq!(pictures(&b), pictures(&a));
+}
+
+#[test]
+fn a_deletion_from_another_device_goes_to_recently_deleted() {
+    let (srv, url) = Dav::start();
+    let s = settings(&url);
+    let dir = common::scratch("sync-remote-delete");
+    let mut desk = Store::open_library(&dir.join("desk")).unwrap();
+    let mut phone = Store::open_library(&dir.join("phone")).unwrap();
+    let n = note_with(&mut desk, &["Keep me", "important words"]);
+    sync::sync_now(&mut desk, &s, Force::None).unwrap();
+    sync::sync_now(&mut phone, &s, Force::None).unwrap();
+    // the user deletes it for good on the phone (confirmed there)
+    phone.delete_note(&n.id).unwrap();
+    phone.erase_note(&n.id).unwrap();
+    assert!(phone.erased_ids().contains(&n.id));
+    assert!(dir.join(format!("phone/index/erased-keep/{}.json", n.id)).is_file(), "a last-resort copy is kept");
+    sync::sync_now(&mut phone, &s, Force::None).unwrap();
+    let r = sync::sync_now(&mut desk, &s, Force::None).unwrap();
+    assert_eq!(r.removed, 1, "{r:?}");
+    // on the desk: in Recently Deleted, whole, and not listed as deleted here
+    let d = desk.note(&n.id).unwrap();
+    assert!(d.deleted && d.body.text().contains("important words"));
+    assert!(desk.erased_ids().is_empty());
+    assert!(desk.remote_deleted().contains_key(&n.id));
+    // not sent back (the server keeps the tombstone), and quiet after
+    let r = sync::sync_now(&mut desk, &s, Force::None).unwrap();
+    assert_eq!(r.sent, 0, "{r:?}");
+    let tomb = format!("\"deleted\":true,\"id\":\"{}\"", n.id);
+    assert!(srv.files.lock().unwrap().values().any(|f| String::from_utf8_lossy(f).contains(&tomb)));
+    // the logs: where each step came from, by id prefix, never the note's content
+    let log = |who: &str| std::fs::read_to_string(dir.join(format!("{who}/index/erase-log.txt"))).unwrap();
+    let (pl, dl) = (log("phone"), log("desk"));
+    assert!(pl.contains("erase (confirmed)") && pl.contains("tombstone sent (sync)") && pl.contains(&n.id[..8]), "{pl}");
+    assert!(dl.contains("tombstone received (sync): moved to Recently Deleted") && dl.contains(&n.id[..8]), "{dl}");
+    assert!(!dl.contains("erase (") && !pl.contains("important") && !dl.contains("Keep me"), "{dl}");
+    // recovered on the desk: back on the phone too
+    desk.recover_note(&n.id, None).unwrap();
+    assert!(!desk.remote_deleted().contains_key(&n.id));
+    sync::sync_now(&mut desk, &s, Force::None).unwrap();
+    sync::sync_now(&mut phone, &s, Force::None).unwrap();
+    let p = phone.note(&n.id).unwrap();
+    assert!(!p.deleted && p.body.text().contains("important words"));
+    assert!(!phone.erased_ids().contains(&n.id), "it came back: no longer erased there");
+}
+
+#[test]
+fn a_note_edited_on_the_phone_survives_the_desktops_two_stores() {
+    // (the incident, end to end: the window's Store and the sync worker's Store on one library;
+    // the worker brings in the phone's edits, the window reads them in)
+    let (srv, url) = Dav::start();
+    let s = settings(&url);
+    let dir = common::scratch("sync-two-stores");
+    let lib = dir.join("desk");
+    let mut window = Store::open_library(&lib).unwrap();
+    let ids: Vec<String> = (0..16).map(|i| note_with(&mut window, &[&format!("Note {i}"), "on the desk"]).id).collect();
+    let mut worker = Store::open(&lib).unwrap();
+    sync::sync_now(&mut worker, &s, Force::None).unwrap();
+    drop(worker);
+    let mut phone = Store::open_library(&dir.join("phone")).unwrap();
+    sync::sync_now(&mut phone, &s, Force::None).unwrap();
+    for id in &ids {
+        let mut b = Body::from_lines("Edited", &["on the phone"]);
+        phone.update_note(id, &mut b).unwrap();
+    }
+    sync::sync_now(&mut phone, &s, Force::None).unwrap();
+    for _ in 0..2 {
+        let mut worker = Store::open(&lib).unwrap();
+        sync::sync_now(&mut worker, &s, Force::None).unwrap();
+        drop(worker);
+        let r = window.refresh().unwrap();
+        assert_eq!(r.trashed, 0, "{r:?}");
+    }
+    for id in &ids {
+        let n = window.note(id).unwrap();
+        assert!(!n.deleted && n.body.text().contains("on the phone"), "{id}");
+    }
+    assert!(window.erased_ids().is_empty());
+    sync::sync_now(&mut phone, &s, Force::None).unwrap();
+    for id in &ids {
+        assert!(!phone.note(id).unwrap().deleted, "{id}");
+    }
+    assert!(!srv.files.lock().unwrap().values().any(|f| String::from_utf8_lossy(f).contains("\"deleted\":true,\"id\"")), "no tombstone on the server");
 }

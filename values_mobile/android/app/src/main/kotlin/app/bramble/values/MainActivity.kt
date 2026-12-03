@@ -21,10 +21,14 @@ import java.io.File
 import java.io.FileOutputStream
 
 class MainActivity : FlutterActivity() {
+    /** Documents other apps hand over, and Save writing back to them. */
+    private var files: DocumentFiles? = null
+
     private var tts: TextToSpeech? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        files = DocumentFiles(this, MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.bramble.values/files")).also { it.started(intent) }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.bramble.values/open").setMethodCallHandler { call, result ->
             when (call.method) {
                 // web pages the app opens (Values Help, Support Development…): the system's browser
@@ -69,9 +73,16 @@ class MainActivity : FlutterActivity() {
                 } catch (e: Exception) {
                     result.success(false)
                 }
+                // Paste: the clipboard's rich text (a page or a document copied with its formatting) as HTML
+                "clipHtml" -> result.success(clipHtml())
                 else -> result.notImplemented()
             }
         }
+    }
+
+    private fun clipHtml(): String? {
+        val clip = (getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).primaryClip ?: return null
+        return (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).htmlText }
     }
 
     override fun onDestroy() {
@@ -96,5 +107,12 @@ class MainActivity : FlutterActivity() {
             }
         }
         (getSystemService(Context.PRINT_SERVICE) as PrintManager).print(name, adapter, null)
+    }
+
+    // (singleTask: Open with while the app runs comes here rather than to a second window)
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        files?.received(intent)
     }
 }

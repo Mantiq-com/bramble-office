@@ -160,6 +160,7 @@ fn new_empty_tab(app: &mut App) {
     app.tabs.active = app.tabs.slots.len() - 1;
     app.canvas.scroll = egui::Vec2::ZERO;
     app.canvas.zoom = app.settings.default_zoom;
+    app.canvas.fit = app.settings.default_fit;
 }
 
 /// File > New with a document open: a new tab with the template chooser.
@@ -533,14 +534,14 @@ pub fn bar(app: &mut App, ui: &mut egui::Ui) {
     let p = ui.painter().clone();
     let r = bar.height() / 2.0;
     let base = if light { theme::tint(Color32::from_rgb(0xe8, 0xe8, 0xe8)) } else { theme::tint(Color32::from_rgb(0x35, 0x35, 0x35)) };
-    p.rect_filled(bar, r, base);
+    p.rect_filled(bar, r, kn_ui::usertheme::color("tab-bar-bg", base));
     let (mut pick, mut close) = (None, None);
     for i in 0..n {
         let t = Rect::from_min_size(bar.min + egui::vec2(i as f32 * w, 0.0), egui::vec2(w, bar.height()));
         let resp = ui.interact(t, egui::Id::unique(("doc-tab", i)), egui::Sense::click());
         let active = i == app.tabs.active;
         if active {
-            p.rect_filled(t.shrink(2.0), r - 2.0, if light { theme::tint(Color32::WHITE) } else { theme::tint(Color32::from_rgb(0x4a, 0x4a, 0x4a)) });
+            p.rect_filled(t.shrink(2.0), r - 2.0, kn_ui::usertheme::color("tab-active-bg", if light { theme::tint(Color32::WHITE) } else { theme::tint(Color32::from_rgb(0x4a, 0x4a, 0x4a)) }));
         } else if resp.hovered() {
             p.rect_filled(t.shrink(2.0), r - 2.0, if light { Color32::from_black_alpha(10) } else { Color32::from_white_alpha(8) });
         }
@@ -555,7 +556,7 @@ pub fn bar(app: &mut App, ui: &mut egui::Ui) {
         let ch = ui.interact(cr, egui::Id::unique(("doc-tab-x", i)), egui::Sense::click());
         if resp.hovered() || ch.hovered() {
             if ch.hovered() {
-                p.circle_filled(cr.center(), 8.0, theme::gray(0x44));
+                p.circle_filled(cr.center(), 8.0, kn_ui::usertheme::color("control-hover-bg", theme::gray(0x44)));
             }
             let k = 3.5;
             let st = egui::Stroke::new(1.2, theme::TEXT_DIM());
@@ -569,7 +570,7 @@ pub fn bar(app: &mut App, ui: &mut egui::Ui) {
         }
     }
     let pl = ui.interact(plus, egui::Id::unique("doc-tab-plus"), egui::Sense::click()).on_hover_text("New Document");
-    p.circle_filled(plus.center(), plus.width() / 2.0, if pl.hovered() { theme::gray(0x48) } else { base });
+    p.circle_filled(plus.center(), plus.width() / 2.0, if pl.hovered() { kn_ui::usertheme::color("control-hover-bg", theme::gray(0x48)) } else { base });
     let st = egui::Stroke::new(1.4, theme::TEXT());
     p.line_segment([plus.center() - egui::vec2(5.0, 0.0), plus.center() + egui::vec2(5.0, 0.0)], st);
     p.line_segment([plus.center() - egui::vec2(0.0, 5.0), plus.center() + egui::vec2(0.0, 5.0)], st);

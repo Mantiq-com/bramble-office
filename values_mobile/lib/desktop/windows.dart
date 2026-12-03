@@ -15,6 +15,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 import '../engine.dart';
+import '../sync.dart';
 import 'colors.dart';
 import 'glide.dart';
 import 'hub.dart';
@@ -283,8 +284,11 @@ Widget _hz(List<Widget> kids) => Row(mainAxisSize: MainAxisSize.min, children: [
 
 /// The open windows over everything, each centred until moved.
 class Windows extends StatefulWidget {
-  const Windows({super.key, required this.engine, required this.windows, required this.onChanged, this.savedColors = '', this.titleAt, this.toolbarBottom = 86, this.compact = false, this.onPrint, this.onTitleFormat});
+  const Windows({super.key, required this.engine, required this.windows, required this.onChanged, this.savedColors = '', this.titleAt, this.toolbarBottom = 86, this.compact = false, this.onPrint, this.onTitleFormat, this.sync});
   final Engine engine;
+
+  /// Settings > Sync's account and syncs (null: none here).
+  final SyncRunner? sync;
 
   /// The phone layout: Settings and the Content Hub come up as sheets from the bottom.
   final bool compact;
@@ -402,7 +406,7 @@ class _WindowsState extends State<Windows> {
                         _press('printSetup', 'close');
                         widget.onPrint?.call(export);
                       })))
-                    : TouchScope(child: _SettingsBody(w: w as Map<String, dynamic>, sheet: true, set: (k, v) => _press('settings', k, v))),
+                    : TouchScope(child: _SettingsBody(w: w as Map<String, dynamic>, sheet: true, sync: widget.sync, set: (k, v) => _press('settings', k, v))),
               ),
             )
           else
@@ -452,7 +456,7 @@ class _WindowsState extends State<Windows> {
       'password' => _PasswordBody(key: const ValueKey('password'), w: w, press: (b, [v = const {}]) => _press(id, b, v)),
       'setPassword' => _SetPasswordBody(key: const ValueKey('setPassword'), w: w, press: (b, [v = const {}]) => _press(id, b, v)),
       'about' => _AboutBody(w: w),
-      'settings' => TouchScope(child: _SettingsBody(w: w, set: (k, v) => _press(id, k, v))),
+      'settings' => TouchScope(child: _SettingsBody(w: w, sync: widget.sync, set: (k, v) => _press(id, k, v))),
       'spelling' => _SpellingBody(w: w, set: (k, [v]) => _press(id, k, v)),
       'versions' => _VersionsBody(w: w, set: (k, [v]) => _press(id, k, v)),
       'fonts' => _FontsBody(w: w, set: (k, [v]) => _press(id, k, v)),
@@ -606,10 +610,13 @@ class _Selectable extends StatelessWidget {
   }
 }
 
-/// Values > Settings…: General / Rulers / Auto-Correction, each a two-column grid (16 by 8).
+/// Values > Settings…: General / Rulers / Auto-Correction / Sync (sync.dart), each a two-column grid (16 by 8).
 class _SettingsBody extends StatefulWidget {
-  const _SettingsBody({required this.w, required this.set, this.sheet = false});
+  const _SettingsBody({required this.w, required this.set, this.sheet = false, this.sync});
   final Map<String, dynamic> w;
+
+  /// The Sync tab's account and syncs (no tab without one).
+  final SyncRunner? sync;
 
   /// In the phone layout's sheet: as wide as the sheet, its own title and close button.
   final bool sheet;
@@ -641,6 +648,10 @@ class _SettingsBodyState extends State<_SettingsBody> {
         ? EguiColumn(children: kids)
         : Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [for (final (i, k) in kids.indexed) ...[if (i > 0) const SizedBox(height: 6), k]]);
     final rows = <(String, Widget)>[];
+    // (the Sync tab: only with an account to show)
+    final tabs = ['General', 'Rulers', 'Auto-Correction', if (widget.sync != null) 'Sync'];
+    if (_tab >= tabs.length) _tab = 0;
+    final syncTab = tabs[_tab] == 'Sync';
     switch (_tab) {
       case 0:
         final themes = [for (final t in w['themes'] as List) t as Map<String, dynamic>];
@@ -669,6 +680,16 @@ class _SettingsBodyState extends State<_SettingsBody> {
               onPick: (v) => widget.set('toolbar_background', v),
             ),
           ),
+          if ((w['custom_themes'] as List?)?.isNotEmpty ?? false)
+            (
+              'Theme:',
+              DCombo<String>(
+                width: 180,
+                text: [for (final x in w['custom_themes'] as List) if (x[0] == w['custom_theme']) x[1] as String].firstOrNull ?? 'None',
+                items: () => [for (final x in w['custom_themes'] as List) DChoice(x[1] as String, x[0] as String, on: x[0] == w['custom_theme'])],
+                onPick: (v) => widget.set('custom_theme', v),
+              ),
+            ),
           (
             'Scaling:',
             DCombo<int>(
@@ -758,7 +779,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
             ]),
           ),
         ]);
-      default:
+      case 2:
         rows.addAll([
           (
             'Formatting:',
@@ -803,9 +824,9 @@ class _SettingsBodyState extends State<_SettingsBody> {
             ]),
           ),
         if (widget.sheet) const SizedBox(height: 8),
-        DSegmented(labels: const ['General', 'Rulers', 'Auto-Correction'], cur: _tab, radius: 16, onPick: (i) => setState(() => _tab = i)),
+        DSegmented(labels: tabs, cur: _tab, radius: 16, onPick: (i) => setState(() => _tab = i)),
         const SizedBox(height: kTouchGap),
-        Flexible(fit: widget.sheet ? FlexFit.tight : FlexFit.loose, child: SingleChildScrollView(child: EguiColumn(children: kids))),
+        Flexible(fit: widget.sheet ? FlexFit.tight : FlexFit.loose, child: SingleChildScrollView(child: syncTab ? SyncSection(sync: widget.sync!) : EguiColumn(children: kids))),
       ]);
       if (widget.sheet) return ScaledBox(k: 0.8, child: body);
       return SizedBox(
@@ -820,11 +841,14 @@ class _SettingsBodyState extends State<_SettingsBody> {
       width: 486,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
         Row(children: [
-          for (final (i, n) in ['General', 'Rulers', 'Auto-Correction'].indexed) ...[if (i > 0) const SizedBox(width: 8), _Selectable(_tab == i, n, () => setState(() => _tab = i))],
+          for (final (i, n) in tabs.indexed) ...[if (i > 0) const SizedBox(width: 8), _Selectable(_tab == i, n, () => setState(() => _tab = i))],
         ]),
         const DSpace(6),
         const DSeparator(),
         const DSpace(6),
+        if (syncTab)
+          SyncSection(sync: widget.sync!)
+        else
         Table(
           columnWidths: const {0: IntrinsicColumnWidth(), 1: FlexColumnWidth()},
           defaultVerticalAlignment: TableCellVerticalAlignment.middle,

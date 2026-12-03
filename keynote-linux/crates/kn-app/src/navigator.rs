@@ -87,7 +87,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             let selected = app.slide_sel.contains(&i);
             if selected {
                 // Keynote: a mid-grey row in dark mode, a light-grey one in light mode
-                let fill = if theme::is_light() { crate::theme::tint(Color32::from_gray(0xd2)) } else { crate::theme::gray(0x3a) };
+                let fill = if theme::is_light() { crate::theme::tint(Color32::from_gray(0xd2)) } else { kn_ui::usertheme::color("control-bg", crate::theme::gray(0x3a)) };
                 ui.painter().rect_filled(row.shrink2(vec2(4.0, 0.0)), 6.0, fill);
             }
             let x0 = row.min.x + 30.0 + depth * 12.0;

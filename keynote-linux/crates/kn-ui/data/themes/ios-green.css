@@ -1,0 +1,57 @@
+/* iOS Green: a Bramble Office theme
+   The Values counterpart of iOS Orange (Letters): a white toolbar, buttons as rounded squares instead of
+   pills, green icons like iOS, and a soft shadow around the page instead of a hard border.
+
+   Use it: Settings > General > Theme > Import Theme…, then pick this file.
+   Edit it: open the imported copy (See how > Open themes folder) in any text editor;
+   each save shows in the app at once.
+   Every setting: Settings > Theme > See how. */
+
+:root {
+  --name: "iOS Green";
+
+  /* iOS's system green for highlights: chosen tabs, switches, selections */
+  --accent: #34c759;
+
+  /* green toolbar and panel icons */
+  --icon-color: accent;
+
+  /* rounded squares, not pills */
+  --button-shape: rounded;
+  --button-radius: 10;
+  --control-radius: 8;
+
+  /* a soft shadow around the page instead of the hard line */
+  --page-edge: shadow;
+}
+
+@light {
+  /* white toolbar; buttons sit on it without a fill of their own. As iOS's tinted buttons:
+     a light wash of green behind a button that's switched on (Format, Document), a fainter
+     one under the pointer */
+  --toolbar-bg: #ffffff;
+  --toolbar-button-bg: transparent;
+  --toolbar-button-border: transparent;
+  --control-hover-bg: alpha(accent, 10%);
+  --control-selected-bg: alpha(accent, 18%);
+
+  /* iOS's light greys around the page and in the side panels */
+  --canvas-bg: #f2f2f7;
+  --sidebar-bg: #f7f7f9;
+  --panel-bg: #f7f7f9;
+  --separator: #e0e0e5;
+}
+
+@dark {
+  /* the same idea in dark mode: iOS's dark greys */
+  --toolbar-bg: #1c1c1e;
+  --toolbar-button-bg: transparent;
+  --toolbar-button-border: transparent;
+  --control-hover-bg: alpha(accent, 14%);
+  --control-selected-bg: alpha(accent, 24%);
+  --canvas-bg: #000000;
+  --sidebar-bg: #1c1c1e;
+  --panel-bg: #1c1c1e;
+  --separator: #38383a;
+  --accent: #30d158;
+}

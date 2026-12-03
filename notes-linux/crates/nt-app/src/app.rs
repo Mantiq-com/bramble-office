@@ -259,6 +259,10 @@ impl App {
         }
         {
             let _t = std::env::var_os("NT_PERF").is_some().then(|| crate::PhaseTimer::new("look+fonts"));
+            // (the custom theme this app used last, before the look is applied; not in snapshots)
+            if !snapping || std::env::var_os("NT_CONFIG").is_some() {
+                kn_ui::usertheme::startup("bramble-notes");
+            }
             look.apply(&cc.egui_ctx);
         }
         // a wheel notch goes as far as in GTK apps (Letters'), for egui's own scroll areas too
@@ -381,11 +385,7 @@ impl App {
                     };
                 }
                 Err(e) => {
-                    if app.library.notes.is_empty() {
-                        let (lib, thumbs) = crate::demo::library();
-                        app.library = lib;
-                        app.thumbs = thumbs.into_iter().collect();
-                    }
+                    // (no demo notes in their place: those are test notes, never shown to people)
                     app.dialog = Some(Dialog::Alert("Import to Notes failed.".into(), e));
                 }
             }
@@ -487,10 +487,11 @@ impl App {
                 }
             }
             Err(e) => {
-                let (lib, thumbs) = crate::demo::library();
-                self.library = lib;
-                self.thumbs = thumbs.into_iter().collect();
-                self.dialog = Some(Dialog::Alert("Notes couldn’t open its library.".into(), format!("{e}\n\nThe demo notes are shown instead; changes won’t be saved.")));
+                // (an empty window with the reason, never the demo's test notes)
+                self.library = Library::default();
+                self.thumbs.clear();
+                let dir = nt_core::store::default_dir();
+                self.dialog = Some(Dialog::Alert("Notes couldn’t open its library.".into(), format!("{e}\n\nLibrary: {}\n\nNothing can be saved until it opens. Quit Notes and open it again, or pick another folder in Settings (Library location).", dir.display())));
                 self.select_first();
             }
         }
@@ -819,9 +820,11 @@ impl App {
                 crate::store::save_note(self, &old);
             }
             if let Some(old) = self.note.clone() {
-                self.recent.retain(|r| *r != old);
-                self.recent.insert(0, old);
-                self.recent.truncate(10);
+                if !self.discard_if_empty(&old) {
+                    self.recent.retain(|r| *r != old);
+                    self.recent.insert(0, old);
+                    self.recent.truncate(10);
+                }
             }
             self.note = Some(id.to_string());
         }
@@ -831,6 +834,12 @@ impl App {
         // (a folder chosen while the attachments browser shows: back to the list)
         self.browser = None;
         if self.place != place {
+            if let Some(old) = self.note.clone() {
+                if self.dirty.contains_key(&old) {
+                    crate::store::save_note(self, &old);
+                }
+                self.discard_if_empty(&old);
+            }
             self.place = place;
             self.list_scroll = Default::default();
             self.note = None;
@@ -1098,6 +1107,24 @@ impl App {
         self.lead_to(&lead);
         if self.picked.len() == 1 {
             self.picked.clear();
+        }
+    }
+
+    /// A new note left with nothing in it is thrown away, as Notes does (only one made in this
+    /// window that never had content; nt-core checks). Returns whether it was.
+    fn discard_if_empty(&mut self, id: &str) -> bool {
+        if self.db.is_none() || self.dirty.contains_key(id) {
+            return false;
+        }
+        let Some(st) = self.db.as_mut() else { return false };
+        match st.discard_if_empty(id) {
+            Ok(true) => {
+                self.library.notes.retain(|n| n.id != id);
+                self.recent.retain(|r| r != id);
+                self.picked.retain(|r| r != id);
+                true
+            }
+            _ => false,
         }
     }
 
@@ -1508,6 +1535,7 @@ impl App {
         // menus in the screen's menu bar)
         let title_h = if std::env::var_os("NT_NOTITLE").is_some() { 0.0 } else { crate::chrome::TITLE_H };
         let title = Rect::from_min_size(window.min, vec2(window.width(), title_h));
+        // (the title row one colour the whole way across, translucent panes or not)
         p.rect_filled(title, egui::CornerRadius { nw: r, ne: r, sw: 0, se: 0 }, look::header_bg());
         ui.scope_builder(egui::UiBuilder::new().max_rect(title.shrink2(vec2(6.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
             if title_h == 0.0 {
@@ -1661,7 +1689,7 @@ impl App {
                 let t = edge_fade(&ctx, scrolled);
                 if t > 0.0 {
                     let px = 1.0 / ctx.pixels_per_point();
-                    let col = if kn_ui::theme::is_light() { Color32::from_gray(228) } else { look::line() };
+                    let col = if kn_ui::theme::is_light() { kn_ui::usertheme::color("separator", Color32::from_gray(228)) } else { look::line() };
                     p.hline(editor.x_range(), editor.min.y + px / 2.0, egui::Stroke::new(px, col.gamma_multiply(t)));
                 }
             }
@@ -1869,6 +1897,12 @@ impl eframe::App for App {
         let _timer = crate::FrameTimer::start();
         self.frame += 1;
         let ctx = ui.ctx().clone();
+        // (Settings > Translucent panes: the system's blur behind the window on macOS / Windows)
+        kn_ui::glass::native_blur(_frame, kn_ui::glass::translucent_panes());
+        // (the custom theme's file edited: shown at once; its guide window)
+        if kn_ui::usertheme::tick(&ctx) {
+            self.look.apply(&ctx);
+        }
         if let Some(opened) = self.loading.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.loading = None;
             let _t = std::env::var_os("NT_PERF").is_some().then(|| crate::PhaseTimer::new("library in"));

@@ -390,7 +390,7 @@ fn transform_text(app: &mut App, name: &str) {
     let Some(sel) = app.sel else { return };
     commit(app);
     let t = sel.table;
-    let blocks = app.model_blocks(t, sel.block());
+    let blocks = app.sel_blocks(sel);
     let change = |s: &str| -> String {
         match name {
             "Transformations > Make Upper Case" => s.to_uppercase(),
@@ -938,6 +938,7 @@ pub(crate) fn enabled(app: &App, name: &str) -> bool {
         "Redo" => app.hist.can_redo(),
         "Cut" | "Copy" | "Delete" | "Duplicate Selection" => cells || obj,
         "Paste" => has_doc,
+        "Paste and Match Style" if app.canvas.editing.is_some() => true,
         "Paste and Match Style" | "Paste and Preserve Style" => cells && app.cell_clip.is_some(),
         "Paste Formula Results" => cells && crate::clip::has_formulas(app),
         "Clear All" | "Edit Formula" | "Select > Row" | "Select > Column" | "Table > Insert Current Date" | "Table > Insert Current Time" | "Text > Auto-Align Table Cell" | "Conditional Highlighting…" => cells,
@@ -1371,7 +1372,7 @@ pub fn shortcuts_window(app: &mut App, ctx: &egui::Context) {
 
 fn cell_blocks(app: &App) -> Option<(nm_core::kn_format::ObjId, Vec<(u32, u32, u32, u32)>)> {
     let sel = app.sel?;
-    Some((sel.table, app.model_blocks(sel.table, sel.block())))
+    Some((sel.table, app.sel_blocks(sel)))
 }
 
 /// Character / paragraph formatting of the selected cells or text object.
@@ -1766,6 +1767,11 @@ pub fn run(app: &mut App, ctx: &egui::Context, name: &str) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
             }
         }
+        // text being typed: the clipboard's text alone, in the look of the text it lands in
+        "Paste and Match Style" if app.canvas.editing.is_some() => {
+            kn_ui::clipboard::match_style_next();
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+        }
         "Paste and Match Style" => {
             crate::clip::paste(app, crate::clip::PasteMode::MatchStyle);
         }
@@ -1908,7 +1914,7 @@ pub fn run(app: &mut App, ctx: &egui::Context, name: &str) {
             commit(app);
             let on = !cursor_wraps(app);
             let t = sel.table;
-            let blocks = app.model_blocks(t, sel.block());
+            let blocks = app.sel_blocks(sel);
             if let Some(Err(e)) = app.edit("Wrap Text", |d, h| blocks.iter().try_for_each(|b| d.set_cells_wrap(h, t, *b, on).map(|_| ()))) {
                 app.notify(format!("Wrap Text: {e}"));
             }
@@ -2016,7 +2022,7 @@ pub fn run(app: &mut App, ctx: &egui::Context, name: &str) {
             match app.sel {
                 Some(sel) => {
                     let t = sel.table;
-                    for (r0, c0, r1, c1) in app.model_blocks(t, sel.block()) {
+                    for (r0, c0, r1, c1) in app.sel_blocks(sel) {
                         for r in r0..=r1 {
                             for c in c0..=c1 {
                                 cells.push((t, r, c));

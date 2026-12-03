@@ -16,7 +16,7 @@ pub fn title_bar(app: &mut App, ui: &mut egui::Ui) {
     let draw_button = |ui: &mut egui::Ui, what: &str, r: Rect| {
         let resp = ui.interact(r, ui.scope_id().with(("winbtn", what.to_string())), Sense::click());
         let c = r.center();
-        let bg = if resp.hovered() { theme::gray(0x55) } else { theme::gray(0x3c) };
+        let bg = if resp.hovered() { kn_ui::usertheme::color("control-hover-bg", theme::gray(0x55)) } else { kn_ui::usertheme::color("control-bg", theme::gray(0x3c)) };
         ui.painter().circle_filled(c, 11.0, bg);
         let st = Stroke::new(1.3, theme::TEXT());
         match what {

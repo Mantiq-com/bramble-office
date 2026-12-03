@@ -287,13 +287,15 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
     }
     let mut open = true;
     let before = app.settings.clone();
+    let mut theme_changed = false;
     // (KN_SETTINGS_TAB=n, automated checks: the tab shown first)
     let first = std::env::var("KN_SETTINGS_TAB").ok().and_then(|t| t.parse().ok()).unwrap_or(0);
     let mut tab = ctx.data(|d| d.get_temp::<usize>(egui::Id::unique("settings-tab"))).unwrap_or(first);
-    egui::Window::new("Settings").pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).collapsible(false).resizable(false).open(&mut open).min_width(460.0).show(ctx, |ui| {
-        // Keynote's settings toolbar: General, Slideshow, Rulers, Remotes
+    // (always inside the window, scrolling when taller: small windows and phones)
+    kn_ui::fitted_window(ctx, "Settings", &mut open, 480.0, |ui| {
+        // Keynote's settings toolbar: General, Slideshow, Rulers, Remotes (and the suite's Sync)
         ui.horizontal(|ui| {
-            for (i, name) in ["General", "Slideshow", "Rulers", "Remotes"].iter().enumerate() {
+            for (i, name) in ["General", "Slideshow", "Rulers", "Remotes", #[cfg(not(target_arch = "wasm32"))] "Sync"].iter().enumerate() {
                 if ui.selectable_label(tab == i, RichText::new(*name).size(13.0)).clicked() {
                     tab = i;
                 }
@@ -303,7 +305,7 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
         let s = &mut app.settings;
         match tab {
             0 => {
-                egui::Grid::new("settings-general").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+                kn_ui::settings_grid(ui, "settings-general", [16.0, 8.0], |ui| {
                     ui.label("Appearance:");
                     ui.horizontal(|ui| {
                         ui.radio_value(&mut s.dark, false, "Light");
@@ -367,6 +369,9 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
                     ui.label("Zoom:");
                     ui.checkbox(&mut s.fit_zoom, "Fit slide to window when opening");
                     ui.end_row();
+                    ui.label("Theme:");
+                    ui.vertical(|ui| theme_changed |= kn_ui::usertheme::settings_ui(ui, "keydeck"));
+                    ui.end_row();
                     ui.label("Scaling:");
                     kn_ui::scale::combo(ui, "ui-scale", &mut s.ui_scale);
                     ui.end_row();
@@ -391,7 +396,7 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
                 });
             }
             1 => {
-                egui::Grid::new("settings-show").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+                kn_ui::settings_grid(ui, "settings-show", [16.0, 8.0], |ui| {
                     ui.label("Presentation:");
                     ui.vertical(|ui| {
                         ui.radio_value(&mut s.play_in_window, false, "Play in full screen");
@@ -409,8 +414,10 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
                 });
             }
             3 => crate::remote::settings_tab(ui),
+            #[cfg(not(target_arch = "wasm32"))]
+            4 => app.sync.settings_ui(ui),
             _ => {
-                egui::Grid::new("settings-rulers").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+                kn_ui::settings_grid(ui, "settings-rulers", [16.0, 8.0], |ui| {
                     ui.label("Ruler Units:");
                     let names = ["Points", "Inches", "Centimeters", "Percent"];
                     crate::theme::combo("ruler-units").selected_text(names[s.ruler_units as usize]).show_ui(ui, |ui| {
@@ -436,6 +443,9 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
     });
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("settings-tab"), tab));
     app.show_settings = open;
+    if theme_changed && app.settings == before {
+        apply(ctx, &app.settings);
+    }
     if app.settings != before {
         app.settings.save();
         apply(ctx, &app.settings);

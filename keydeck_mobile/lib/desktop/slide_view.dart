@@ -965,8 +965,10 @@ class SlideViewState extends State<SlideView> with TickerProviderStateMixin {
       if (label.length != 1 || !RegExp(r'[A-Za-z]').hasMatch(label)) return false;
       final n = label.toUpperCase();
       if (n == 'V') {
-        Clipboard.getData(Clipboard.kTextPlain).then((c) {
-          e.paste(c?.text ?? '');
+        Clipboard.getData(Clipboard.kTextPlain).then((c) async {
+          // (Shift: Paste and Match Style, the text alone)
+          final html = shift ? null : await clipboardHtml();
+          e.paste(c?.text ?? '', html: html);
           refresh();
         });
         return true;
@@ -1184,10 +1186,10 @@ class _SlidePainter extends CustomPainter {
     double snap(double v) => (v * dpr).roundToDouble() / dpr;
     Rect place(Rect r) => Rect.fromLTRB(snap(o.dx + r.left * z), snap(o.dy + r.top * z), snap(o.dx + r.right * z), snap(o.dy + r.bottom * z));
     final slideRect = place(Offset.zero & s._slide);
-    // a soft shadow round the slide, as the desktop's
-    canvas.drawRect(slideRect.shift(const Offset(0, 1)), Paint()
+    // a soft shadow round the slide, as the desktop's (or a theme's edge)
+    paintPageEdge(canvas, slideRect, look, () => canvas.drawRect(slideRect.shift(const Offset(0, 1)), Paint()
       ..color = const Color(0x37000000)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5));
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5)));
     final paint = Paint()..filterQuality = FilterQuality.medium;
     void draw(_Pic p) => canvas.drawImageRect(p.image, Offset.zero & Size(p.image.width.toDouble(), p.image.height.toDouble()), place(p.rect), paint);
     final live = s._under != null && s._moving != null;

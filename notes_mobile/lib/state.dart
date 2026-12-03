@@ -39,6 +39,9 @@ class Settings {
   String colorTheme = 'default';
   bool glass = true;
 
+  /// Settings > Theme: a custom theme file's path ('' for none), from the themes folder.
+  String customTheme = '';
+
   /// Always Resume to Last Quick Note.
   bool resumeQuickNote = false;
 
@@ -71,6 +74,7 @@ class Settings {
       appearance = j['appearance'] as String? ?? 'system';
       colorTheme = j['colorTheme'] as String? ?? 'default';
       glass = j['glass'] != false;
+      customTheme = j['customTheme'] as String? ?? '';
       textSize = (j['textSize'] as num?)?.toDouble() ?? 17;
       gallery = j['gallery'] == true;
       resumeQuickNote = j['resumeQuickNote'] == true;
@@ -94,6 +98,7 @@ class Settings {
           'appearance': appearance,
           'colorTheme': colorTheme,
           'glass': glass,
+          'customTheme': customTheme,
           'textSize': textSize,
           'gallery': gallery,
           'resumeQuickNote': resumeQuickNote,
@@ -135,6 +140,10 @@ class AppState extends ChangeNotifier {
 
   Place place = const AllNotes();
   String? noteId;
+
+  /// The app started back on the note it was left at (session.dart): a phone opens on it, over
+  /// its list, once.
+  bool resume = false;
 
   /// Several notes picked in the list with a keyboard (Shift / Ctrl with a tap, Shift+arrows,
   /// Ctrl+A): delete, move, pin and export act on them all, and the note column says

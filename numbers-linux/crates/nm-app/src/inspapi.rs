@@ -654,7 +654,7 @@ fn set_cond(app: &mut App, k: &str, v: &Value) {
     use kn_model::tablecond::LOOKS;
     let Some(sel) = app.sel else { return };
     let t = sel.table;
-    let blocks = app.model_blocks(t, sel.block());
+    let blocks = app.sel_blocks(sel);
     commit(app);
     let res = match k {
         "condRemove" => {

@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 
 import 'ui/look.dart';
+import 'user_theme.dart';
 
 /// The desktop's colour themes (kn-ui COLOR_THEMES, shared by the suite): id, name, main colour,
 /// accent. "Default" is Notes' yellow; another theme's main colour tints the app.
@@ -31,11 +32,25 @@ class Palette {
   static String colorTheme = 'default';
   static bool glassOn = true;
 
+  /// A custom theme's colour for `key`, else Notes' own.
+  Color _u(String key, Color base) => UserTheme.active?.color(key, light) ?? base;
+
+  /// A custom theme's icon colour (icon-color; null: Notes' own).
+  Color? get themeIcon => UserTheme.active?.color('icon-color', light);
+
+  /// A glass button's corner radius for its height `h`: round, unless a custom theme's
+  /// button-shape asks for rounded squares (button-radius) or square ones.
+  double buttonRadius(double h) => switch (UserTheme.active?.word('button-shape', light)) {
+    'square' => 0,
+    'rounded' => (UserTheme.active?.number('button-radius', light) ?? 8).clamp(0, h / 2),
+    _ => h / 2,
+  };
+
   static const lightPalette = Palette._(true);
   static const darkPalette = Palette._(false);
 
   /// Grouped lists' backdrop (Folders, the notes list) and their cards.
-  Color get grouped => light ? const Color(0xFFF2F2F7) : const Color(0xFF000000);
+  Color get grouped => _u('canvas-bg', light ? const Color(0xFFF2F2F7) : const Color(0xFF000000));
   Color get card => light ? const Color(0xFFFFFFFF) : const Color(0xFF1C1C1E);
   Color get cardPressed => light ? const Color(0xFFD1D1D6) : const Color(0xFF3A3A3C);
 
@@ -43,18 +58,20 @@ class Palette {
   Color get page => light ? const Color(0xFFFFFFFF) : const Color(0xFF000000);
 
   /// The sidebar on iPad.
-  Color get sidebar => light ? const Color(0xFFF2F2F7) : const Color(0xFF000000);
+  Color get sidebar => _u('sidebar-bg', light ? const Color(0xFFF2F2F7) : const Color(0xFF000000));
 
-  Color get label => light ? const Color(0xFF000000) : const Color(0xFFFFFFFF);
-  Color get secondary => light ? const Color(0x993C3C43) : const Color(0x99EBEBF5);
+  Color get label => _u('text', light ? const Color(0xFF000000) : const Color(0xFFFFFFFF));
+  Color get secondary => _u('text-dim', light ? const Color(0x993C3C43) : const Color(0x99EBEBF5));
   Color get tertiary => light ? const Color(0x4D3C3C43) : const Color(0x4DEBEBF5);
-  Color get separator => light ? const Color(0x4A3C3C43) : const Color(0x99545458);
+  Color get separator => _u('separator', light ? const Color(0x4A3C3C43) : const Color(0x99545458));
   Color get fill => light ? const Color(0x1F787880) : const Color(0x3D787880);
   Color get searchFill => light ? const Color(0x1F767680) : const Color(0x3D767680);
 
   /// Notes' tint (or the colour theme's, lifted on dark backgrounds when it's too deep to show,
   /// as the desktop does).
   Color get accent {
+    final u = UserTheme.active?.color('accent', light);
+    if (u != null) return u;
     final t = colorThemes.where((t) => t.$1 == colorTheme && t.$1 != 'default').firstOrNull;
     if (t == null) return light ? const Color(0xFFE5A800) : const Color(0xFFFFCC00);
     final c = Color(0xFF000000 | t.$3);
@@ -78,7 +95,7 @@ class Palette {
   Color get glassShadow => light ? const Color(0x1F000000) : const Color(0x66000000);
 
   /// Sheets and menus.
-  Color get sheet => light ? const Color(0xFFF2F2F7) : const Color(0xFF1C1C1E);
+  Color get sheet => _u('panel-bg', light ? const Color(0xFFF2F2F7) : const Color(0xFF1C1C1E));
   Color get sheetCard => light ? const Color(0xFFFFFFFF) : const Color(0xFF2C2C2E);
 
   /// Notes' highlight colours 1…5 (purple, pink, orange, mint, blue): the text, and the wash behind it.
@@ -160,5 +177,21 @@ ThemeData notesTheme(Brightness b) {
     scaffoldBackgroundColor: p.grouped,
     colorScheme: ColorScheme.fromSeed(seedColor: p.accent, brightness: b, primary: p.accent, surface: p.card),
     textSelectionTheme: TextSelectionThemeData(cursorColor: p.accent, selectionColor: p.accent.withValues(alpha: 0.32), selectionHandleColor: p.accent),
+    // (which custom theme: choosing another redraws everything, even one in Notes' own colours)
+    extensions: [ThemeFile(UserTheme.active?.path ?? '')],
   );
+}
+
+/// The custom theme in use, as part of the app's ThemeData.
+class ThemeFile extends ThemeExtension<ThemeFile> {
+  const ThemeFile(this.path);
+  final String path;
+  @override
+  ThemeFile copyWith({String? path}) => ThemeFile(path ?? this.path);
+  @override
+  ThemeFile lerp(ThemeFile? other, double t) => t < 0.5 ? this : (other ?? this);
+  @override
+  bool operator ==(Object other) => other is ThemeFile && other.path == path;
+  @override
+  int get hashCode => path.hashCode;
 }

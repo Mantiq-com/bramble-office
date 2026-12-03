@@ -233,6 +233,10 @@ pub fn set_toolbar_background(b: ToolbarBackground) {
 }
 
 pub fn toolbar_background() -> ToolbarBackground {
+    // (a custom theme's own toolbar colour: shown solid, not under the document's blur)
+    if crate::usertheme::has("toolbar-bg") {
+        return ToolbarBackground::Solid;
+    }
     match TOOLBAR_BG.load(std::sync::atomic::Ordering::Relaxed) {
         1 => ToolbarBackground::Tinted,
         2 => ToolbarBackground::Solid,
@@ -334,33 +338,59 @@ pub fn pane_background(ui: &egui::Ui, color: Color32) {
 
 /// pane_background with rounded corners (a pane at the window's rounded corner).
 pub fn pane_background_rounded(ui: &egui::Ui, color: Color32, corner: egui::CornerRadius) {
-    let r = ui.clip_rect();
-    let p = ui.painter().with_clip_rect(r);
-    // a texture drawn over `full`, of which the pane shows its own part
-    let show = |tex: egui::TextureId, full: Rect| {
-        let uv = Rect::from_min_max(pos2((r.min.x - full.min.x) / full.width(), (r.min.y - full.min.y) / full.height()), pos2((r.max.x - full.min.x) / full.width(), (r.max.y - full.min.y) / full.height()));
-        p.add(egui::epaint::RectShape::filled(r, corner, Color32::WHITE).with_texture(tex, uv));
-    };
+    pane_background_faded(ui, color, corner, 1.0);
+}
+
+/// pane_background_rounded at `alpha` (0..1) of its strength: a fade of the same material (a
+/// sidebar's strip over rows scrolled up under the toolbar).
+pub fn pane_background_faded(ui: &egui::Ui, color: Color32, corner: egui::CornerRadius, alpha: f32) {
+    pane_background_in(ui.ctx(), ui.painter(), ui.clip_rect(), color, corner, alpha);
+}
+
+/// The pane material in `r` on `painter`'s layer, at `alpha` of its strength.
+pub fn pane_background_in(ctx: &egui::Context, painter: &egui::Painter, r: Rect, color: Color32, corner: egui::CornerRadius, alpha: f32) {
+    let a = alpha.clamp(0.0, 1.0);
+    let p = painter.with_clip_rect(r);
+    // the backdrop's textures, each over `full`, of which the pane shows its own part
+    let mut layers: Vec<(egui::TextureId, Rect)> = Vec::new();
     if !system_blurs() {
-        if let Some(w) = wallpaper(ui.ctx()) {
+        if let Some(w) = wallpaper(ctx) {
             // the wallpaper as the desktop shows it ("zoom": cover the screen), seen through the
             // window where it is on the screen (Wayland doesn't say: then as if at the top left)
-            let (outer, monitor) = ui.ctx().input(|i| (i.viewport().outer_rect, i.viewport().monitor_size));
+            let (outer, monitor) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().monitor_size));
             let screen = monitor.unwrap_or(egui::vec2(1920.0, 1080.0));
             let origin = outer.map(|o| o.min).unwrap_or(egui::Pos2::ZERO);
             let [iw, ih] = w.size();
             let k = (screen.x / iw as f32).max(screen.y / ih as f32);
             let size = egui::vec2(iw as f32 * k, ih as f32 * k);
             let at = egui::pos2((screen.x - size.x) / 2.0, (screen.y - size.y) / 2.0) - origin.to_vec2();
-            show(w.id(), Rect::from_min_size(at, size));
+            layers.push((w.id(), Rect::from_min_size(at, size)));
         }
     }
-    if let Some((tex, full)) = ui.ctx().data(|d| d.get_temp::<Option<(egui::TextureId, Rect)>>(egui::Id::unique("pane-slide-blur"))).flatten() {
-        show(tex, full);
+    if let Some(l) = ctx.data(|d| d.get_temp::<Option<(egui::TextureId, Rect)>>(egui::Id::unique("pane-slide-blur"))).flatten() {
+        layers.push(l);
     }
+    let show = |tex: egui::TextureId, full: Rect, k: f32| {
+        let uv = Rect::from_min_max(pos2((r.min.x - full.min.x) / full.width(), (r.min.y - full.min.y) / full.height()), pos2((r.max.x - full.min.x) / full.width(), (r.max.y - full.min.y) / full.height()));
+        p.add(egui::epaint::RectShape::filled(r, corner, Color32::WHITE.gamma_multiply(k)).with_texture(tex, uv));
+    };
     // light panes frost more (Mac's light sidebars are near-white, with a faint tint)
-    let frost = if crate::theme::is_light() { 0.86 } else { 0.64 };
-    p.rect_filled(r, corner, color.gamma_multiply(frost));
+    let f = if crate::theme::is_light() { 0.86 } else { 0.64 };
+    if a >= 0.999 || layers.is_empty() {
+        for (t, full) in layers {
+            show(t, full, a);
+        }
+        p.rect_filled(r, corner, color.gamma_multiply(f * a));
+        return;
+    }
+    // faded: the pane's exact colour mixed `a` of the way over what's there. Laid as the backdrop
+    // then the tint at `a` each, that came out darker than the pane mid-fade (the tint frosted
+    // over itself); the tint first at a·f / (1 − a(1 − f)), then the backdrop at a(1 − f), adds
+    // up to (1 − a)·under + a·pane exactly
+    p.rect_filled(r, corner, color.gamma_multiply(a * f / (1.0 - a * (1.0 - f))));
+    for (t, full) in layers {
+        show(t, full, a * (1.0 - f));
+    }
 }
 
 static CLASSIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

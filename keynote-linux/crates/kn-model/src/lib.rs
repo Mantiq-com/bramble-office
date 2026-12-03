@@ -21,6 +21,8 @@ pub mod motionbg;
 pub mod path;
 pub mod points;
 pub mod remotedata;
+pub mod richpaste;
+pub mod richtext;
 pub mod scene;
 pub mod shapelib;
 pub mod recording;

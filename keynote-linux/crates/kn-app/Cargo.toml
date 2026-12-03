@@ -1,6 +1,6 @@
 [package]
 name = "kn-app"
-version = "0.5.2"
+version = "0.6.1"
 edition = "2024"
 license = "GPL-3.0-only"
 
@@ -30,6 +30,7 @@ roxmltree = "0.20"
 web-time = "1.1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+kn-ui = { path = "../kn-ui", features = ["sync"] }
 eframe = { version = "0.37.0", default-features = false, features = ["wayland", "x11", "clipboard"] }
 # GNOME-style (Adwaita) title bar for Settings > Title bar: System (Wayland has no server-side ones on GNOME)
 winit = { version = "0.30.13", default-features = false, features = ["wayland-csd-adwaita"] }

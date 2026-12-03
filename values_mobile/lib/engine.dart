@@ -5,10 +5,10 @@
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:isolate';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter/services.dart';
 
 typedef _S = Pointer<Utf8> Function();
 typedef _VS = Void Function(Pointer<Utf8>);
@@ -36,6 +36,28 @@ dynamic hubSync(String kind, String arg) {
 }
 
 Future<dynamic> hubAsync(String kind, String arg) => Isolate.run(() => hubSync(kind, arg));
+
+/// The app's synced folder (Settings > Sync; ffi.rs vl_sync over kn_sync::app_call): its
+/// account, Test Connection and a sync, `method` with `args` as JSON. It holds no document, so
+/// the slow ones run on a worker isolate with its own handle.
+dynamic syncCall(String method, Map<String, Object?> args) {
+  final lib = DynamicLibrary.open(_libName);
+  final f = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>), Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>)>('vl_sync');
+  final free = lib.lookupFunction<Void Function(Pointer<Utf8>), void Function(Pointer<Utf8>)>('vl_free_str');
+  final m = method.toNativeUtf8(), a = jsonEncode(args).toNativeUtf8();
+  try {
+    final r = f(m, a);
+    if (r == nullptr) return null;
+    final s = r.toDartString();
+    free(r);
+    return jsonDecode(s);
+  } finally {
+    malloc.free(m);
+    malloc.free(a);
+  }
+}
+
+Future<dynamic> syncAsync(String method, Map<String, Object?> args) => Isolate.run(() => syncCall(method, args));
 
 class Engine {
   Engine() : _lib = DynamicLibrary.open(_libName);
@@ -66,6 +88,7 @@ class Engine {
   late final _text = _lib.lookupFunction<_VS, _DS>('vl_text');
   late final _key = _lib.lookupFunction<Void Function(Pointer<Utf8>, Bool, Bool, Bool), void Function(Pointer<Utf8>, bool, bool, bool)>('vl_key');
   late final _paste = _lib.lookupFunction<_VS, _DS>('vl_paste');
+  late final _pasteHtml = _lib.lookupFunction<Void Function(Pointer<Utf8>, Pointer<Utf8>), void Function(Pointer<Utf8>, Pointer<Utf8>)>('vl_paste_html');
   late final _copied = _lib.lookupFunction<_S, Pointer<Utf8> Function()>('vl_copied');
   late final _menus = _lib.lookupFunction<_S, Pointer<Utf8> Function()>('vl_menus');
   late final _run = _lib.lookupFunction<_VS, _DS>('vl_run');
@@ -200,7 +223,9 @@ class Engine {
   // ---- typing ----
   void text(String s) => _str(s, _text);
   void key(String name, {bool shift = false, bool ctrl = false, bool alt = false}) => _str(name, (p) => _key(p, shift, ctrl, alt));
-  void paste(String s) => _str(s, _paste);
+  /// Edit > Paste of [s], with [html], the clipboard's rich text beside it (`clipboardHtml`):
+  /// its bold, italic, lists… come along, as on the desktop.
+  void paste(String s, {String? html}) => html == null || html.isEmpty ? _str(s, _paste) : _str(s, (t) => _str(html, (h) => _pasteHtml(t, h)));
   String? copied() {
     final p = _copied();
     return p == nullptr ? null : _take(p);
@@ -260,4 +285,14 @@ class Engine {
 
   /// Changes an inspector control (`key` as inspector() names it).
   void inspectorSet(String key, Object? value) => _str(key, (k) => _str(jsonEncode(value), (v) => _inspectorSet(k, v)));
+}
+
+/// The HTML the system clipboard holds beside its text (Android: a page or a document copied
+/// with its formatting, read by MainActivity), for Paste; null when it holds none.
+Future<String?> clipboardHtml() async {
+  try {
+    return await const MethodChannel('app.bramble.values/open').invokeMethod<String>('clipHtml');
+  } catch (_) {
+    return null;
+  }
 }

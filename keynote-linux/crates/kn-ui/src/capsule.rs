@@ -27,19 +27,51 @@ pub const RIM_BOOST: f32 = 1.6;
 /// and rim, as on white it all but vanishes), the classic look's flat strip, `dark` (the app's
 /// own solid dark capsule) in dark mode, and the light capsules on white.
 pub fn shapes(ctx: &egui::Context, caps: &[Rect], dark: &dyn Fn(Rect) -> Vec<egui::Shape>) -> Vec<egui::Shape> {
+    shapes_pressed(ctx, caps, dark, None)
+}
+
+/// `shapes`, with a press on one of the capsules playing (press.rs; Liquid Glass only): that
+/// capsule drawn grown, the press's light over its glass.
+pub fn shapes_pressed(ctx: &egui::Context, caps: &[Rect], dark: &dyn Fn(Rect) -> Vec<egui::Shape>, press: Option<crate::press::Pressed>) -> Vec<egui::Shape> {
     let light = theme::is_light();
     let px = 1.0 / ctx.pixels_per_point();
+    // a custom theme's toolbar buttons: its shape (pill, rounded, square), fill and outline
+    if custom() {
+        let fill = crate::usertheme::color("toolbar-button-bg", if light { theme::tint(Color32::from_gray(247)) } else { theme::gray(0x36) });
+        let line = crate::usertheme::color("toolbar-button-border", if light { theme::tint(Color32::from_gray(0xd2)) } else { Color32::from_white_alpha(34) });
+        let w = crate::usertheme::number("border-width", 1.0);
+        return caps
+            .iter()
+            .flat_map(|c| {
+                let c = snap_px(*c, px);
+                let r = crate::usertheme::button_radius(c.height());
+                [egui::Shape::rect_filled(c, r, fill), egui::Shape::rect_stroke(c, r, Stroke::new(w, line), egui::StrokeKind::Inside)]
+            })
+            .collect();
+    }
     if glass::enabled() {
-        if !light {
-            return caps.iter().flat_map(|c| glass::shapes(ctx, *c, c.height() / 2.0, true)).collect();
-        }
         let mut out = Vec::new();
-        for c in caps {
-            let c = snap_px(*c, px);
+        for (i, c) in caps.iter().enumerate() {
+            // (the pressed capsule: grown, off the pixel grid while it moves so it grows smoothly)
+            let hit = press.filter(|p| p.index == i);
+            // (light: on the pixel grid, the pressed one grown from its snapped place so it neither
+            // jumps when the press begins nor when it ends)
+            let base = if light { snap_px(*c, px) } else { *c };
+            let c = match hit {
+                Some(p) => base.expand2(p.grow),
+                None => base,
+            };
             let r = c.height() / 2.0;
-            out.push(under_shadow(c, r));
+            if light {
+                out.push(under_shadow(c, r));
+            }
             out.extend(glass::shapes(ctx, c, r, true));
-            out.push(egui::Shape::Mesh(edges(c, px).into()));
+            if let Some(p) = hit.filter(|_| !light) {
+                out.push(crate::press::light_mesh(c, p.glow, p.look.light, p.look.front, crate::press::light_amp(c.width(), light)));
+            }
+            if light {
+                out.push(egui::Shape::Mesh(edges(c, px).into()));
+            }
         }
         out
     } else if glass::classic() {
@@ -83,7 +115,17 @@ pub fn solo_rect(at: Pos2) -> Rect {
 /// pixel inside its rim.
 pub fn solo_highlight(painter: &egui::Painter, at: Pos2, fill: Color32) {
     let px = 1.0 / painter.ctx().pixels_per_point();
+    if custom() {
+        let r = solo_rect(at).shrink(px);
+        painter.rect_filled(r, crate::usertheme::button_radius(r.height()), fill);
+        return;
+    }
     painter.circle_filled(at, HEIGHT / 2.0 - px, fill);
+}
+
+/// Whether a custom theme restyles the toolbar's buttons (their shape, fill or outline).
+pub fn custom() -> bool {
+    crate::usertheme::active() && (crate::usertheme::word("button-shape").is_some_and(|w| w != "pill") || crate::usertheme::has("toolbar-button-bg") || crate::usertheme::has("toolbar-button-border"))
 }
 
 /// A capsule filled top to bottom with Apple's light fill shape, a touch greyer so it reads on

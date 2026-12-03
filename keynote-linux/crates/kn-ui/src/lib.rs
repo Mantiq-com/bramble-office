@@ -22,15 +22,19 @@ pub mod glass;
 pub mod gpu;
 pub mod media;
 pub mod icons;
+pub mod press;
 pub mod scale;
 pub mod snap;
 pub mod spell;
+#[cfg(feature = "sync")]
+pub mod sync;
 pub mod shapelib;
 pub mod theme;
 pub mod touch;
 pub mod update;
 pub mod welcome;
 pub mod typing;
+pub mod usertheme;
 pub mod winframe;
 
 /// First thing in every app's update, once per frame: tooltips off while using a finger; on
@@ -56,6 +60,70 @@ pub fn typing(ctx: &egui::Context) {
 pub fn pointer_over_window(ctx: &egui::Context) -> bool {
     let Some(p) = ctx.input(|i| i.pointer.hover_pos()) else { return false };
     ctx.layer_id_at(p).is_some_and(|l| l.order != egui::Order::Background)
+}
+
+/// A Settings-style window that always fits inside the app's window: centred, never wider than
+/// the window (`width` when there's room, narrower on a phone), its contents scrolling when they
+/// are taller than the window. `body` draws the contents.
+pub fn fitted_window<R>(ctx: &egui::Context, title: &str, open: &mut bool, width: f32, body: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+    // (inside the window's own edge, not out in its shadow margin)
+    let area = crate::winframe::inner_rect(ctx).shrink(8.0);
+    // (the content's width: room left for the window's own margins and outline on each side)
+    let m = ctx.global_style().spacing.window_margin.sum().x + 4.0;
+    let w = width.min(area.width() - m).max(200.0);
+    // (the title bar and frame take ~50 points; the rest scrolls)
+    let body_h = (area.height() - 60.0).max(120.0);
+    let mut close = false;
+    let out = egui::Window::new(title)
+        // (its own header, not egui's title bar: egui sized that from the last frame's content, so
+        // on some widths it stopped short of the frame and the × sat inside the edge)
+        .title_bar(false)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(area.center())
+        .constrain_to(area)
+        .collapsible(false)
+        .resizable(false)
+        .min_width(w)
+        .max_width(w)
+        .show(ctx, |ui| {
+            ui.set_width(w);
+            let (r, _) = ui.allocate_exact_size(egui::vec2(w, 30.0), egui::Sense::hover());
+            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, title, egui::FontId::proportional(16.0), crate::theme::TEXT());
+            let x = egui::Rect::from_center_size(egui::pos2(r.right() - 12.0, r.center().y), egui::vec2(24.0, 24.0));
+            let xr = ui.interact(x, ui.id().with("fitted-close"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            if xr.hovered() {
+                ui.painter().circle_filled(x.center(), 12.0, crate::usertheme::color("control-hover-bg", crate::theme::gray(0x44)));
+            }
+            let (c, k) = (x.center(), 5.0);
+            let st = egui::Stroke::new(1.5, crate::theme::TEXT_DIM());
+            ui.painter().line_segment([c + egui::vec2(-k, -k), c + egui::vec2(k, k)], st);
+            ui.painter().line_segment([c + egui::vec2(-k, k), c + egui::vec2(k, -k)], st);
+            close |= xr.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+            ui.separator();
+            // (a floating scroll bar, over the content as on macOS / iOS: it adds no width)
+            ui.spacing_mut().scroll.floating = true;
+            egui::ScrollArea::vertical().max_height(body_h - 40.0).auto_shrink([false, true]).show(ui, |ui| body(ui)).inner
+        })
+        .and_then(|r| r.inner);
+    if close {
+        *open = false;
+    }
+    out
+}
+
+/// A Settings pane's two columns (labels, then their controls); narrower than a phone's width,
+/// each label sits above its control instead, so nothing runs off the edge. Use as egui::Grid:
+/// rows end with `ui.end_row()`.
+pub fn settings_grid<R>(ui: &mut egui::Ui, id: &str, spacing: [f32; 2], body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    if ui.available_width() < 470.0 {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = spacing[1].max(4.0);
+            body(ui)
+        })
+        .inner
+    } else {
+        egui::Grid::new(id).num_columns(2).spacing(spacing).show(ui, body).inner
+    }
 }
 
 /// The system's "open this" command for a web address, file or folder (xdg-open on Linux,
@@ -106,6 +174,13 @@ pub fn open_url(url: &str) {
 
 /// Bramble Office's donation page (the app menu's Support Development…).
 pub const DONATE_URL: &str = "https://www.paypal.com/donate/?hosted_button_id=5EP8EM86U9P7Q";
+
+/// The command line without what macOS adds on its own: Finder starts an app with
+/// `-psn_0_12345` on older macOS (Catalina, and a first launch after download), which must never
+/// be taken for a file to open.
+pub fn args() -> Vec<String> {
+    std::env::args().filter(|a| !a.starts_with("-psn_")).collect()
+}
 
 /// Windows: the folders the apps keep things in (settings, recent files, My Shapes, themes)
 /// come from HOME and the XDG variables, which Windows doesn't set. Before anything else runs,

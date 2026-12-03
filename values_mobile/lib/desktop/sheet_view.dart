@@ -77,6 +77,17 @@ class SheetViewState extends State<SheetView> with TickerProviderStateMixin {
   Offset _sheetAtFocal = Offset.zero;
 
   double get zoom => _zoom;
+
+  /// The sheet point at the view's top-left.
+  Offset get scroll => _scroll;
+
+  /// Back where the view was (a spreadsheet opened again as it was left).
+  void showAt(Offset scroll, double zoom) {
+    _fling.stop();
+    _readGeometry(e.geometry());
+    _commitZoom(zoom.clamp(0.25, 4.0), Offset.zero, scroll);
+    refresh();
+  }
   double get _shownZoom => _pinchZoom ?? _zoom;
   Offset get _shownScroll => _pinchZoom != null ? _pinchScroll : _scroll;
 
@@ -978,9 +989,11 @@ class SheetViewState extends State<SheetView> with TickerProviderStateMixin {
           };
     if (n == null) return KeyEventResult.ignored;
     if (n == 'V') {
-      Clipboard.getData(Clipboard.kTextPlain).then((c) {
+      Clipboard.getData(Clipboard.kTextPlain).then((c) async {
+        // (Shift: Paste and Match Style, the text alone)
+        final html = shift ? null : await clipboardHtml();
         if (c?.text != null) {
-          e.paste(c!.text!);
+          e.paste(c!.text!, html: html);
           refresh();
         }
       });

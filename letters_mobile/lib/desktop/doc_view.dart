@@ -88,6 +88,24 @@ class DocViewState extends State<DocView> with TickerProviderStateMixin {
   Offset _docAtFocal = Offset.zero;
 
   double get zoom => _zoom;
+
+  /// The document point at the view's top-left.
+  Offset get scroll => _scroll;
+
+  /// Back where the view was (a document opened again as it was left): that zoom, when it
+  /// isn't the one it opened at, and that scroll.
+  void showAt(Offset scroll, double zoom) {
+    _fling.stop();
+    _readGeometry(e.geometry());
+    if ((zoom - _zoom).abs() > 1e-3) {
+      _zoom = zoom.clamp(0.25, 4.0);
+      e.scroll(_scroll.dx, _scroll.dy, _zoom);
+      _readGeometry(e.geometry());
+    }
+    _scroll = _clampScroll(scroll, _zoom);
+    _sync();
+    refresh();
+  }
   double get _shownZoom => _pinchZoom ?? _zoom;
   Offset get _shownScroll => _pinchZoom != null ? _pinchScroll : _scroll;
 
@@ -1010,9 +1028,11 @@ class DocViewState extends State<DocView> with TickerProviderStateMixin {
             };
       if (n == null) return KeyEventResult.ignored;
       if (n == 'V') {
-        Clipboard.getData(Clipboard.kTextPlain).then((c) {
+        Clipboard.getData(Clipboard.kTextPlain).then((c) async {
+          // (Shift: Paste and Match Style, the text alone)
+          final html = shift ? null : await clipboardHtml();
           if (c?.text != null) {
-            e.paste(c!.text!);
+            e.paste(c!.text!, html: html);
             refresh();
           }
         });
@@ -1312,10 +1332,10 @@ class _DocPainter extends CustomPainter {
       final r = s._pages[p];
       if (!r.overlaps(vis)) continue;
       final pr = Rect.fromPoints(s._toLocal(p, 0, 0), s._toLocal(p, r.width, r.height));
-      // a soft shadow all round the page (Pages'), which also parts the pages
-      canvas.drawRect(pr.shift(const Offset(0, 1)), Paint()
+      // a soft shadow all round the page (Pages'), which also parts the pages (or a theme's edge)
+      paintPageEdge(canvas, pr, look, () => canvas.drawRect(pr.shift(const Offset(0, 1)), Paint()
         ..color = const Color.fromARGB(45, 0, 0, 0)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4));
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4)));
       canvas.drawRect(pr, Paint()..color = Colors.white);
       final n = (r.height / s._stripH).ceil();
       for (var k = 0; k < n; k++) {

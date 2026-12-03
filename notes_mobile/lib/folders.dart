@@ -427,7 +427,7 @@ Future<String?> pickFolder(BuildContext context, AppState s, {String title = 'Mo
     builder: (ctx) {
       final p = Palette.of(ctx);
       final rows = <Widget>[];
-      if (allowTop)
+      if (allowTop) {
         rows.add(
           CardRow(
             label: 'Top Level',
@@ -435,6 +435,7 @@ Future<String?> pickFolder(BuildContext context, AppState s, {String title = 'Mo
             onTap: () => Navigator.of(ctx).pop(''),
           ),
         );
+      }
       void add(String? parent, int depth) {
         for (final f in s.lib.children(parent)) {
           if (f.smart || f.id == exclude) continue;

@@ -1305,3 +1305,307 @@ fn word_even_page_headers() {
     assert!(read("word/settings.xml").contains("<w:evenAndOddHeaders/>"));
     assert!(read("word/document.xml").contains(r#"w:type="even""#));
 }
+
+/// Word's bullet fonts as OnlyOffice draws them: Symbol codes (U+F0B7 as Word writes them,
+/// U+00B7 as OnlyOffice does) in Standard Symbols PS, Wingdings codes as OpenSymbol's own
+/// shapes, any other font's character as it is; and back again for a save.
+#[test]
+fn word_bullet_fonts_map_like_onlyoffice() {
+    assert_eq!(docx::word_bullet(Some("Symbol"), "\u{f0b7}"), (Some("Standard Symbols PS".into()), "\u{f0b7}".into()));
+    assert_eq!(docx::word_bullet(Some("Symbol"), "·"), (Some("Standard Symbols PS".into()), "·".into()));
+    assert_eq!(docx::word_bullet(Some("Wingdings"), "\u{f0a7}"), (Some("OpenSymbol".into()), "\u{e46f}".into()));
+    assert_eq!(docx::word_bullet(Some("Wingdings"), "§"), (Some("OpenSymbol".into()), "\u{e46f}".into()));
+    assert_eq!(docx::word_bullet(Some("Wingdings"), "\u{f0d8}"), (Some("OpenSymbol".into()), "\u{e25f}".into()));
+    assert_eq!(docx::word_bullet(Some("Wingdings"), "\u{f0fc}"), (Some("OpenSymbol".into()), "\u{e330}".into()));
+    assert_eq!(docx::word_bullet(Some("Courier New"), "o"), (Some("Courier New".into()), "o".into()));
+    assert_eq!(docx::word_bullet(Some("Arial"), "–"), (Some("Arial".into()), "–".into()));
+    assert_eq!(docx::word_bullet(None, "•"), (None, "•".into()));
+    // a save: the family as the layout names it (parse_ps_name of OpenSymbol is "Open Symbol")
+    assert_eq!(docx::word_bullet_out("Open Symbol", "\u{e46f}"), Some(("Wingdings", "§".into())));
+    assert_eq!(docx::word_bullet_out("Standard Symbols", "\u{f0b7}"), Some(("Symbol", "\u{f0b7}".into())));
+    assert_eq!(docx::word_bullet_out("Courier New", "o"), None);
+    // (an OpenSymbol character no Wingdings code stands for stays OpenSymbol's)
+    assert_eq!(docx::word_bullet_out("Open Symbol", "\u{e001}"), None);
+    // without OpenSymbol installed, its shapes come out as their Unicode ones
+    assert_eq!(kn_render::text::open_symbol_unicode('\u{e46f}'), Some('▪'));
+}
+
+/// A Word list with Word's default bullet levels (Symbol, Courier New "o", Wingdings, Symbol)
+/// and a numbered list: each level keeps its character, font and indents when read, and when
+/// saved as Word and read again (one definition per list, every numId defined).
+#[test]
+fn word_list_levels_round_trip() {
+    const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    const W: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
+    let styles = format!(
+        r#"<w:styles {W}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style></w:styles>"#
+    );
+    let lvl = |i: u32, fmt: &str, text: &str, font: Option<&str>| {
+        format!(
+            r#"<w:lvl w:ilvl="{i}"><w:start w:val="1"/><w:numFmt w:val="{fmt}"/><w:lvlText w:val="{text}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="{}" w:hanging="360"/></w:pPr>{}</w:lvl>"#,
+            720 * (i + 1),
+            font.map(|f| format!(r#"<w:rPr><w:rFonts w:ascii="{f}" w:hAnsi="{f}" w:hint="default"/></w:rPr>"#)).unwrap_or_default()
+        )
+    };
+    let numbering = format!(
+        r#"<w:numbering {W}><w:abstractNum w:abstractNumId="0">{}{}{}{}</w:abstractNum><w:abstractNum w:abstractNumId="1">{}{}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num></w:numbering>"#,
+        lvl(0, "bullet", "\u{f0b7}", Some("Symbol")),
+        lvl(1, "bullet", "o", Some("Courier New")),
+        lvl(2, "bullet", "\u{f0a7}", Some("Wingdings")),
+        lvl(3, "bullet", "\u{f0b7}", Some("Symbol")),
+        lvl(0, "decimal", "%1.", None),
+        lvl(1, "lowerLetter", "%2)", None)
+    );
+    let li = |num: u32, l: u32, t: &str| format!(r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="{l}"/><w:numId w:val="{num}"/></w:numPr></w:pPr><w:r><w:t>{t}</w:t></w:r></w:p>"#);
+    let doc = format!(
+        r#"<w:document {W}><w:body>{}{}{}{}{}{}{}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/></w:sectPr></w:body></w:document>"#,
+        li(1, 0, "One"),
+        li(1, 1, "Two"),
+        li(1, 2, "Three"),
+        li(1, 3, "Four"),
+        li(2, 0, "First"),
+        li(2, 1, "Sub"),
+        li(2, 0, "Second")
+    );
+    let settings = format!(r#"<w:settings {W}><w:defaultTabStop w:val="720"/></w:settings>"#);
+    let dir = out_dir();
+    let path = dir.join("E27-word-bullets.docx");
+    write_docx(&path, &[("word/document.xml", &doc), ("word/styles.xml", &styles), ("word/numbering.xml", &numbering), ("word/settings.xml", &settings)]);
+
+    // what Letters draws: each level's character, in its font, at Word's indents
+    let check = |p: &Pages, when: &str| {
+        let b = body::build(p.file(), p.body_storage().unwrap(), None, body::BuildCtx { word_labels: true, ..Default::default() }).unwrap();
+        let want = [("\u{f0b7}", "StandardSymbolsPS"), ("o", "CourierNew"), ("\u{e46f}", "OpenSymbol"), ("\u{f0b7}", "StandardSymbolsPS")];
+        for (i, (text, font)) in want.iter().enumerate() {
+            let para = &b.tb.paragraphs[i];
+            assert_eq!(para.label, Some(kn_model::ListLabel::Bullet(text.to_string())), "{when}: level {i} label");
+            assert_eq!(para.level as usize, i, "{when}: level {i}");
+            assert_eq!(para.runs[0].style.font_name, *font, "{when}: level {i} label font");
+            // the text keeps its own font
+            assert!(para.runs.iter().skip(1).all(|r| r.style.font_name == "Calibri"), "{when}: level {i} text font");
+            let label_x = para.left_indent + para.list_indent;
+            assert!((label_x - 18.0 * (2 * i + 1) as f32).abs() < 0.1, "{when}: level {i} label at {label_x}");
+        }
+        let labels: Vec<Option<kn_model::ListLabel>> = b.tb.paragraphs[4..7].iter().map(|p| p.label.clone()).collect();
+        assert_eq!(labels, [Some(kn_model::ListLabel::Number("1.".into())), Some(kn_model::ListLabel::Number("a)".into())), Some(kn_model::ListLabel::Number("2.".into()))], "{when}: numbers");
+    };
+    let p = docx::build(&docx::read(&path).unwrap());
+    check(&p, "read");
+
+    // saved as Word: the levels' characters, fonts and indents as Word writes them
+    let again = dir.join("E27-word-bullets-again.docx");
+    export::to_docx(&p, &again).unwrap();
+    let mut z = zip::ZipArchive::new(std::fs::File::open(&again).unwrap()).unwrap();
+    let mut num = String::new();
+    std::io::Read::read_to_string(&mut z.by_name("word/numbering.xml").unwrap(), &mut num).unwrap();
+    let mut docxml = String::new();
+    std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut docxml).unwrap();
+    let nd = roxmltree::Document::parse(&num).unwrap();
+    let abs_of = |num_id: &str| {
+        let a = nd.descendants().find(|n| n.tag_name().name() == "num" && n.attribute((W_NS, "numId")) == Some(num_id)).and_then(|n| n.children().find(|c| c.tag_name().name() == "abstractNumId")).and_then(|c| c.attribute((W_NS, "val"))).unwrap().to_string();
+        nd.descendants().find(|n| n.tag_name().name() == "abstractNum" && n.attribute((W_NS, "abstractNumId")) == Some(a.as_str())).unwrap()
+    };
+    let used: Vec<String> = roxmltree::Document::parse(&docxml).unwrap().descendants().filter(|n| n.tag_name().name() == "numId").filter_map(|n| n.attribute((W_NS, "val")).map(str::to_string)).collect();
+    let mut ids: Vec<&str> = nd.descendants().filter(|n| n.tag_name().name() == "num").filter_map(|n| n.attribute((W_NS, "numId"))).collect();
+    let n_ids = ids.len();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), n_ids, "no numId twice");
+    let mut lists = used.clone();
+    lists.sort();
+    lists.dedup();
+    assert_eq!(lists.len(), 2, "two lists: {used:?}");
+    let bullets = abs_of(&used[0]);
+    fn lv<'a, 'i>(a: roxmltree::Node<'a, 'i>, i: &str) -> roxmltree::Node<'a, 'i> {
+        a.children().find(|c| c.tag_name().name() == "lvl" && c.attribute(("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "ilvl")) == Some(i)).unwrap()
+    }
+    let val = |n: roxmltree::Node, tag: &str, at: &str| n.descendants().find(|c| c.tag_name().name() == tag).and_then(|c| c.attribute((W_NS, at))).map(str::to_string);
+    for (i, text, font, left) in [("0", "\u{f0b7}", "Symbol", "720"), ("1", "o", "Courier New", "1440"), ("2", "§", "Wingdings", "2160"), ("3", "\u{f0b7}", "Symbol", "2880")] {
+        let l = lv(bullets, i);
+        assert_eq!(val(l, "lvlText", "val").as_deref(), Some(text), "level {i} text");
+        assert_eq!(val(l, "rFonts", "ascii").as_deref(), Some(font), "level {i} font");
+        assert_eq!(val(l, "ind", "left").as_deref(), Some(left), "level {i} indent");
+        assert_eq!(val(l, "ind", "hanging").as_deref(), Some("360"), "level {i} hanging");
+    }
+    let numbered = abs_of(used.iter().find(|u| **u != used[0]).unwrap());
+    assert_eq!(val(lv(numbered, "1"), "numFmt", "val").as_deref(), Some("lowerLetter"));
+    assert!(val(lv(numbered, "0"), "rFonts", "ascii").is_none(), "numbers in the text's font");
+    // read again: the same lists
+    check(&docx::build(&docx::read(&again).unwrap()), "read again");
+}
+
+/// The table of contents sidebar's entries: (level, text).
+fn sidebar_entries(p: &Pages) -> Vec<(usize, String)> {
+    lay(p).headings.iter().map(|(_, level, text, _)| (*level, text.trim().to_string())).collect()
+}
+
+/// A document with nested headings, written into Apple's Blank template as Pages writes one.
+fn nested_headings() -> Pages {
+    use kn_model::edit::History;
+    let mut p = Pages::new_blank(false);
+    let b = p.body_storage().unwrap();
+    let mut h = History::default();
+    let lines = [("Heading", "Chapter One"), ("Body", "Some text."), ("Heading 2", "First part"), ("Body", "More text."), ("Heading 2", "Second part"), ("Heading", "Chapter Two"), ("Heading 2", "Third part"), ("Body", "The end.")];
+    p.doc.begin(&mut h, "Typing");
+    edit::replace(&mut p.doc, &mut h, b, 0, 0, &lines.iter().map(|l| l.1).collect::<Vec<_>>().join("\n"));
+    p.doc.end(&mut h);
+    let mut at = 0;
+    for (style, text) in lines {
+        let id = edit::para_style_named(&p.doc, style).unwrap_or_else(|| panic!("{style} style"));
+        p.doc.begin(&mut h, "Style");
+        assert!(edit::set_para_style(&mut p.doc, &mut h, b, at, at, id));
+        p.doc.end(&mut h);
+        at += text.len() + 1;
+    }
+    p
+}
+
+#[test]
+fn toc_sidebar_lists_the_styles_the_file_ticks() {
+    use kn_model::edit::History;
+    let mut p = nested_headings();
+    let mut h = History::default();
+    // Blank ticks Heading alone, as a new Pages document does
+    assert_eq!(sidebar_entries(&p), [(1, "Chapter One".to_string()), (1, "Chapter Two".to_string())]);
+    // Heading 2 ticked too (Pages' Table of Contents view > Edit): nested under the headings
+    let h2 = edit::para_style_named(&p.doc, "Heading 2").unwrap();
+    p.doc.begin(&mut h, "Table of Contents Styles");
+    tocnav::set_listed(&mut p.doc, &mut h, h2, true);
+    p.doc.end(&mut h);
+    let nested: Vec<(usize, String)> = [(1, "Chapter One"), (2, "First part"), (2, "Second part"), (1, "Chapter Two"), (2, "Third part")].iter().map(|(l, t)| (*l, t.to_string())).collect();
+    assert_eq!(sidebar_entries(&p), nested);
+    // a heading with its own formatting (a variation of the style, without a name) and styles
+    // named in another language are listed all the same
+    let b = p.body_storage().unwrap();
+    p.doc.begin(&mut h, "Align");
+    assert!(edit::set_para_props(&mut p.doc, &mut h, b, 0, 0, &|m| m.set_f32("space_after", 30.0)));
+    p.doc.end(&mut h);
+    for (from, to) in [("Heading", "Titre"), ("Heading 2", "Sous-section")] {
+        let id = edit::para_style_named(&p.doc, from).unwrap();
+        p.doc.file.obj_mut(id).unwrap().msg_mut_or_create("super").set_str("name", to);
+    }
+    assert_eq!(sidebar_entries(&p), nested);
+    // saved and opened again: the same list (the choice is kept in the file)
+    let path = save(&mut p, "E-toc-sidebar.pages");
+    let back = Pages::open(&path).unwrap();
+    assert_eq!(sidebar_entries(&back), nested);
+    assert!(tocnav::styles(&back.doc).iter().any(|(_, name, listed)| name == "Sous-section" && *listed));
+    // unticked again: gone from the list
+    let mut p = back;
+    let h2 = edit::para_style_named(&p.doc, "Sous-section").unwrap();
+    p.doc.begin(&mut h, "Table of Contents Styles");
+    tocnav::set_listed(&mut p.doc, &mut h, h2, false);
+    p.doc.end(&mut h);
+    assert_eq!(sidebar_entries(&p).len(), 2);
+}
+
+#[test]
+fn toc_sidebar_without_a_choice_in_the_file_lists_headings() {
+    // an older file: no paragraph style says whether it is listed
+    let mut p = nested_headings();
+    let ids: Vec<ObjId> = p.file().objects_of("TSWP.ParagraphStyleArchive").map(|(id, _)| id).collect();
+    for id in ids {
+        if let Some(pp) = p.doc.file.obj_mut(id).and_then(|m| m.msg_mut("para_properties")) {
+            pp.fields.retain(|f| f.num != 44);
+        }
+    }
+    let e = sidebar_entries(&p);
+    assert_eq!(e.iter().map(|x| x.0).collect::<Vec<_>>(), [1, 2, 2, 1, 2], "{e:?}");
+    // ticking a style then writes the whole choice into the file
+    let mut h = kn_model::edit::History::default();
+    let h2 = edit::para_style_named(&p.doc, "Heading 2").unwrap();
+    p.doc.begin(&mut h, "Table of Contents Styles");
+    tocnav::set_listed(&mut p.doc, &mut h, h2, false);
+    p.doc.end(&mut h);
+    assert_eq!(sidebar_entries(&p), [(1, "Chapter One".to_string()), (1, "Chapter Two".to_string())]);
+}
+
+#[test]
+fn toc_sidebar_of_imported_documents_nests_headings() {
+    // Markdown, and the same builder Word / web pages / RTF go through
+    let p = import::build(&import::from_markdown("# One\n\ntext\n\n## One A\n\n### Deep\n\n# Two\n"));
+    assert_eq!(sidebar_entries(&p).iter().map(|x| x.0).collect::<Vec<_>>(), [1, 2, 3, 1]);
+    // a Word document laid out as Word does
+    let listed = |p: &Pages, name: &str| tocnav::styles(&p.doc).iter().any(|(_, n, on)| n == name && *on);
+    let w = docx::build(&docx::WordDoc::default());
+    assert!(listed(&w, "Heading") && listed(&w, "Heading 2") && listed(&w, "Heading 3") && !listed(&w, "Body"));
+}
+
+/// What the body's paragraphs look like: (style name, has a list label, its runs as text with
+/// b / i / u marks).
+fn body_shape(p: &Pages) -> Vec<(String, bool, String)> {
+    let l = lay(p);
+    let b = l.body.as_ref().unwrap();
+    b.tb.paragraphs
+        .iter()
+        .zip(&b.extra)
+        .map(|(pa, ex)| {
+            let runs: String = pa.runs.iter().filter(|r| r.end > r.start).map(|r| format!("[{}{}{}{}]", if r.style.bold { "b" } else { "" }, if r.style.italic { "i" } else { "" }, if r.style.underline { "u" } else { "" }, &b.tb.text[r.start..r.end])).collect();
+            (edit::named_style(&p.doc, ex.style).1, pa.label.is_some(), runs)
+        })
+        .collect()
+}
+
+#[test]
+fn rich_text_pasted_from_another_app() {
+    use kn_model::edit::History;
+    use kn_model::richtext;
+    // what LibreOffice Writer offers as text/html for a heading, a paragraph and a list
+    let html = "<html><body><h1 class=\"western\">Report</h1>\n<p>Plain, <b>bold</b> and <i>italic</i> text with a <a href=\"https://example.org/\">link</a>.</p>\n<ul>\n\t<li><p>First</p></li>\n\t<li><p>Second</p>\n\t<ol><li><p>Inner</p></li></ol></li>\n</ul></body></html>";
+    let paras = richtext::for_paste(richtext::from_html(html));
+    let mut p = Pages::new_blank(false);
+    let b = p.body_storage().unwrap();
+    let mut h = History::default();
+    p.doc.begin(&mut h, "Typing");
+    edit::replace(&mut p.doc, &mut h, b, 0, 0, "Before\n");
+    p.doc.end(&mut h);
+    // pasted on the empty line after "Before" (as pg-app's text::paste does)
+    let at = "Before\n".len();
+    let (text, _) = kn_model::richpaste::joined(&paras);
+    p.doc.begin(&mut h, "Paste");
+    edit::replace(&mut p.doc, &mut h, b, at, at, &text);
+    import::format_pasted(&mut p, &mut h, b, at, &paras, true);
+    p.doc.end(&mut h);
+    let shape = body_shape(&p);
+    let want = [
+        ("Body", false, "[Before]"),
+        // (the Heading style is bold itself)
+        ("Heading", false, "[bReport]"),
+        ("Body", false, "[Plain, ][bbold][ and ][iitalic][ text with a ][link][.]"),
+        ("Body", true, "[First]"),
+        ("Body", true, "[Second]"),
+        ("Body", true, "[Inner]"),
+    ];
+    for (got, want) in shape.iter().zip(want) {
+        assert_eq!((got.0.as_str(), got.1), (want.0, want.1), "{shape:?}");
+        // (a link's run may carry the link style's underline)
+        assert_eq!(got.2.replace("[ulink]", "[link]"), want.2, "{shape:?}");
+    }
+    assert_eq!(shape.len(), want.len());
+    // the same from RTF
+    let rtf = r"{\rtf1\ansi{\fonttbl{\f0 Liberation Serif;}}\pard\plain\s1\outlinelevel0 Report\par\pard\plain Plain, {\b bold} and {\i italic}.\par}";
+    let paras = richtext::for_paste(richtext::from_rtf(rtf));
+    let mut p = Pages::new_blank(false);
+    let b = p.body_storage().unwrap();
+    let (text, _) = kn_model::richpaste::joined(&paras);
+    p.doc.begin(&mut h, "Paste");
+    edit::replace(&mut p.doc, &mut h, b, 0, 0, &text);
+    import::format_pasted(&mut p, &mut h, b, 0, &paras, true);
+    p.doc.end(&mut h);
+    let shape = body_shape(&p);
+    assert_eq!(shape[0], ("Heading".to_string(), false, "[bReport]".to_string()), "{shape:?}");
+    assert_eq!(shape[1].2, "[Plain, ][bbold][ and ][iitalic][.]", "{shape:?}");
+    // the result is a file Pages' own checks pass
+    save(&mut p, "E-rich-paste.pages");
+    // the shared paste (Keydeck, Values: text boxes and cells): emphasis and lists
+    let mut p = Pages::new_blank(false);
+    let b = p.body_storage().unwrap();
+    let paras = richtext::for_paste(richtext::from_html("<p>One <b>two</b></p><ul><li>item</li></ul><p>end</p>"));
+    p.doc.begin(&mut h, "Paste");
+    let n = p.doc.paste_rich(&mut h, b, 0, 0, &paras);
+    p.doc.end(&mut h);
+    assert_eq!(n, "One two\nitem\nend".len());
+    let shape = body_shape(&p);
+    assert_eq!(shape.iter().map(|s| (s.1, s.2.as_str())).collect::<Vec<_>>(), [(false, "[One ][btwo]"), (true, "[item]"), (false, "[end]")], "{shape:?}");
+    save(&mut p, "E-rich-paste-shared.pages");
+}

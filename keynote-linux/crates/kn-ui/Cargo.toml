@@ -1,6 +1,6 @@
 [package]
 name = "kn-ui"
-version = "0.5.2"
+version = "0.6.1"
 edition = "2024"
 license = "GPL-3.0-only"
 
@@ -24,6 +24,11 @@ web-time = "1.1"
 # the patched winit (vendor/): Wayland client-side shadow margins for the window frame
 winit = { version = "0.30.13", default-features = false, features = ["x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita"] }
 ureq = "3.5.0"
+# Settings' Sync section and the synced folder's worker (the `sync` feature: Letters, Values, Keydeck)
+kn-sync = { path = "../kn-sync", optional = true }
+
+[features]
+sync = ["dep:kn-sync"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 eframe = { version = "0.37.0", default-features = false, features = ["wgpu", "default_fonts"] }
@@ -81,3 +86,7 @@ log = "0.4"
 rfd = "0.17.2"
 # clipboard.rs: pictures, copied files and HTML on the clipboard (the same arboard egui-winit uses)
 arboard = { version = "3.7", default-features = false, features = ["image-data", "wayland-data-control"] }
+
+# clipboard.rs: the clipboard's RTF on Wayland (the crate arboard reads Wayland's clipboard with)
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))'.dependencies]
+wl-clipboard-rs = "0.9"
