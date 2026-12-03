@@ -95,6 +95,7 @@ static PROBLEMS: RwLock<Vec<String>> = RwLock::new(Vec::new());
 thread_local! {
     static RESOLVING_ACCENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
+#[cfg(not(target_arch = "wasm32"))]
 static GUIDE_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The note shown after an import or a failed one.
 static NOTE: RwLock<String> = RwLock::new(String::new());
@@ -514,6 +515,7 @@ pub fn select(app: &str, path: Option<&Path>) -> Result<(), String> {
 }
 
 /// At launch: the theme `app` used last, if any (call before the appearance is applied).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn startup(app: &str) {
     if let Ok(p) = std::fs::read_to_string(selected_file(app)) {
         let p = PathBuf::from(p.trim());
@@ -625,6 +627,7 @@ pub fn import(src: &Path) -> Result<PathBuf, String> {
 /// Each frame: the active theme file is checked about once a second and read again when it
 /// changed (editing it in a text editor shows at once). True when it was: the app re-applies its
 /// appearance.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn tick(ctx: &egui::Context) -> bool {
     guide(ctx);
     let now = ctx.input(|i| i.time);
@@ -657,6 +660,7 @@ pub fn tick(ctx: &egui::Context) -> bool {
 
 /// Settings ▸ Appearance's Custom theme row: the picker (None, then the themes folder's),
 /// Import Theme…, and See how (the guide). True when the theme changed (re-apply the appearance).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn settings_ui(ui: &mut egui::Ui, app: &str) -> bool {
     let mut changed = false;
     let themes = list();
@@ -734,6 +738,7 @@ pub fn sample() -> String {
 }
 
 /// The guide window (See how): how a theme file works, every setting, Save a sample.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn guide(ctx: &egui::Context) {
     let mut open = GUIDE_OPEN.load(std::sync::atomic::Ordering::Relaxed);
     if !open {

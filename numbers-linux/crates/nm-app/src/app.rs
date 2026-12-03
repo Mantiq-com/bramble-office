@@ -241,6 +241,7 @@ impl App {
         // Keydeck's look and settings (colour theme, appearance, glass)
         let look = crate::look::Look::load();
         // (the custom theme this app used last, before the look is applied)
+        #[cfg(not(target_arch = "wasm32"))]
         kn_ui::usertheme::startup("values");
         look.apply(ctx);
         // Ctrl+Plus / Minus zoom the sheet, not the whole interface (egui's own keyboard zoom off)
@@ -2566,6 +2567,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         kn_ui::begin_frame(&ctx);
         // (the custom theme's file edited: shown at once; its guide window)
+        #[cfg(not(target_arch = "wasm32"))]
         if kn_ui::usertheme::tick(&ctx) {
             self.look.apply(&ctx);
         }

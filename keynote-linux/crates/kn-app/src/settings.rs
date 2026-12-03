@@ -287,7 +287,10 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
     }
     let mut open = true;
     let before = app.settings.clone();
+    #[cfg(not(target_arch = "wasm32"))]
     let mut theme_changed = false;
+    #[cfg(target_arch = "wasm32")]
+    let theme_changed = false;
     // (KN_SETTINGS_TAB=n, automated checks: the tab shown first)
     let first = std::env::var("KN_SETTINGS_TAB").ok().and_then(|t| t.parse().ok()).unwrap_or(0);
     let mut tab = ctx.data(|d| d.get_temp::<usize>(egui::Id::unique("settings-tab"))).unwrap_or(first);
@@ -369,9 +372,12 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
                     ui.label("Zoom:");
                     ui.checkbox(&mut s.fit_zoom, "Fit slide to window when opening");
                     ui.end_row();
-                    ui.label("Theme:");
-                    ui.vertical(|ui| theme_changed |= kn_ui::usertheme::settings_ui(ui, "keydeck"));
-                    ui.end_row();
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        ui.label("Theme:");
+                        ui.vertical(|ui| theme_changed |= kn_ui::usertheme::settings_ui(ui, "keydeck"));
+                        ui.end_row();
+                    }
                     ui.label("Scaling:");
                     kn_ui::scale::combo(ui, "ui-scale", &mut s.ui_scale);
                     ui.end_row();

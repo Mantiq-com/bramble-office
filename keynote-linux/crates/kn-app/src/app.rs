@@ -365,6 +365,7 @@ impl App {
             };
         }
         // (the custom theme this app used last, before the look is applied)
+        #[cfg(not(target_arch = "wasm32"))]
         kn_ui::usertheme::startup("keydeck");
         crate::settings::apply(ctx, &app.settings);
         for f in files {
@@ -2512,6 +2513,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         kn_ui::begin_frame(&ctx);
         // (the custom theme's file edited: shown at once; its guide window)
+        #[cfg(not(target_arch = "wasm32"))]
         if kn_ui::usertheme::tick(&ctx) {
             crate::settings::apply(&ctx, &self.settings);
         }

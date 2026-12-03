@@ -281,6 +281,7 @@ impl App {
     pub fn with_ctx(ctx: &egui::Context, files: Vec<PathBuf>) -> App {
         let look = crate::look::Look::load();
         // (the custom theme this app used last, before the look is applied)
+        #[cfg(not(target_arch = "wasm32"))]
         kn_ui::usertheme::startup("letters");
         look.apply(ctx);
         ctx.options_mut(|o| {
@@ -1307,6 +1308,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         kn_ui::begin_frame(&ctx);
         // (the custom theme's file edited: shown at once; its guide window)
+        #[cfg(not(target_arch = "wasm32"))]
         if kn_ui::usertheme::tick(&ctx) {
             self.look.apply(&ctx);
         }

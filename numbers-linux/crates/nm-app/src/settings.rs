@@ -200,7 +200,10 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
     }
     let mut open = true;
     let (look0, s0) = (app.look.clone(), app.settings.clone());
+    #[cfg(not(target_arch = "wasm32"))]
     let mut theme_changed = false;
+    #[cfg(target_arch = "wasm32")]
+    let theme_changed = false;
     let key = egui::Id::unique("settings-tab");
     let mut tab: usize = ctx.data(|d| d.get_temp(key)).unwrap_or(0);
     // (always inside the window, scrolling when taller: small windows and phones)
@@ -256,9 +259,12 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
                         theme::checkbox(ui, &mut l.classic_look, "Classic look (toolbar strip)");
                     });
                     ui.end_row();
-                    ui.label("Theme:");
-                    ui.vertical(|ui| theme_changed |= kn_ui::usertheme::settings_ui(ui, "values"));
-                    ui.end_row();
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        ui.label("Theme:");
+                        ui.vertical(|ui| theme_changed |= kn_ui::usertheme::settings_ui(ui, "values"));
+                        ui.end_row();
+                    }
                     ui.label("Scaling:");
                     kn_ui::scale::combo(ui, "ui-scale", &mut s.ui_scale);
                     ui.end_row();
