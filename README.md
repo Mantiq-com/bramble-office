@@ -193,8 +193,37 @@ bundles. The fork retains the WebAssembly runtime, in-memory file operations,
 parent bridge, blank iWork templates and archive packaging. The new upstream
 synced-folder feature is enabled on native targets only; hosted browser files
 continue to use the parent file exchange rather than local or remote sync.
+The disk-backed custom theme picker and watcher are also native-only, since
+the browser has no local themes directory or process launcher. Embedded
+editors still accept the session appearance command.
 To replace this fork, upstream must provide the browser bundles and the
 same-origin file, command and preview behavior.
+
+The three candidate `host-bridge-3` archives were built from fork revision
+`97ccf21e7af7cef1d8468bcc548df2469223fe2c` using
+`tools/build-web.sh --package-tag host-bridge-3`, Rust
+`1.102.0-nightly (852931e6d 2026-12-01)` and Trunk `0.22.2`.
+
+| Archive | SHA-256 |
+| --- | --- |
+| `keydeck-web-host-bridge-3.tar.gz` | `d9bd7f35eed1a3fd66956e6c719f9aa877da7bda78fbff1522e2b359e2518547` |
+| `values-web-host-bridge-3.tar.gz` | `7719e4eabbe9eb5955f20d39ed049171c4b8e1b5d5ada8eca81548ed37555919` |
+| `letters-web-host-bridge-3.tar.gz` | `da09254ae5fd725a63d212d67eab10c63ab224fa127a90d26cf94814b7c33e1e` |
+
+Headless Chrome exercises of all three embedded editors passed blank
+template opening, host creation, native Save and Save As, PDF and
+Office export, appearance, command refusal, origin/source validation,
+and disposal. A real UI edit to the presentation title, sheet cell and
+document body was saved and reopened; the exported Office XML from both
+the new build and `host-bridge-2` contained the edited text. No external
+requests, missing resources, console errors or page exceptions were
+observed. Each archive contains the matching Wasm, its blank document and
+the license. These archives have not yet been published.
+
+The native `cargo test --workspace` gate passed in all three workspaces:
+Keydeck 128 passed, 146 ignored; Values 61 passed, 71 ignored; and Letters
+35 passed, 20 ignored. The ignored cases include the existing private
+document fixtures, and no tests were disabled for this update.
 
 Keydeck, Values and Letters can run directly in modern desktop and mobile browsers (WebGPU or WebGL2) as
 pure static sites — no server-side backend or special `Cross-Origin-Opener-Policy` / `Cross-Origin-Embedder-Policy`
