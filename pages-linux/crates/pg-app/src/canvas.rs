@@ -2037,6 +2037,8 @@ pub fn pointer(app: &mut App, p_in: &PointerIn) -> bool {
                 }
             }
         } else if let Some((pi, pt)) = app.canvas.hit_page(&l, p) {
+            // (a table continued over pages: the part on this page takes the click)
+            app.table_page = Some(pi);
             match hit_test(app, &l, pi, pt) {
                 Hit::Object(id) => {
                     let d = app.drawables.iter().find(|d| d.id == id).cloned().unwrap();

@@ -1074,6 +1074,12 @@ fn align(app: &mut App, name: &str) {
 
 /// A character change for the selection (or typing), toggling against the current state.
 fn char_toggle(app: &mut App, label: &str, f: impl Fn(&pg_core::kn_model::CharStyle) -> CharChange) {
+    // words selected in a table cell being edited
+    if let Some(cs) = crate::tables::selection_char(app) {
+        if crate::tables::format_selection(app, label, &f(&cs)) {
+            return;
+        }
+    }
     if app.cursor.is_none() {
         // a selected text box: all of its text
         if crate::textinsp::target(app).is_none() {

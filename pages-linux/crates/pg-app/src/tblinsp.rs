@@ -751,7 +751,8 @@ pub fn cell_text_panel(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable)
     // a rich text cell (as Word cells mostly are): its first run's look and first paragraph's
     // alignment are what show
     let first_rich = t.rich.get((block.0 * t.cols + block.1) as usize).and_then(|b| b.as_ref());
-    let run = first_rich.and_then(|b| b.paragraphs.iter().flat_map(|p| &p.runs).map(|r| r.style.clone()).find(|s| s.size > 0.0)).unwrap_or_else(|| st.text.clone());
+    // (words selected in the cell being edited: their look)
+    let run = crate::tables::selection_char(app).unwrap_or_else(|| first_rich.and_then(|b| b.paragraphs.iter().flat_map(|p| &p.runs).map(|r| r.style.clone()).find(|s| s.size > 0.0)).unwrap_or_else(|| st.text.clone()));
     if let Some(p) = first_rich.and_then(|b| b.paragraphs.first()) {
         st.align = p.align;
     }
@@ -973,6 +974,20 @@ pub fn cell_text_panel(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable)
         }
     }
 
+    // words selected in the cell being edited: bold, italic … on them only
+    props.retain(|(label, p)| {
+        let ch = match p {
+            TextProp::Bold(b) => crate::text::CharChange::Bold(*b),
+            TextProp::Italic(b) => crate::text::CharChange::Italic(*b),
+            TextProp::Underline(b) => crate::text::CharChange::Underline(*b),
+            TextProp::Strike(b) => crate::text::CharChange::Strike(*b),
+            TextProp::Size(v) => crate::text::CharChange::Size(*v),
+            TextProp::Font(f) => crate::text::CharChange::Font(f.clone()),
+            TextProp::Color(c) => crate::text::CharChange::Color(*c),
+            _ => return true,
+        };
+        !crate::tables::format_selection(app, label, &ch)
+    });
     // apply: one undo step, named for what changed
     let name = props.first().map(|p| p.0).or(align.map(|_| "Alignment")).or(valign.map(|_| "Alignment")).or(wrap.map(|_| "Wrap Text")).or(pad.map(|_| "Text Inset"));
     let Some(name) = name else { return };

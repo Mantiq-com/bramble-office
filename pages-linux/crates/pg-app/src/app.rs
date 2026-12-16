@@ -172,6 +172,8 @@ pub struct App {
     /// The page each of `drawables` is drawn on (a table continued over pages has a part on
     /// each, sharing its id).
     pub drawable_page: Vec<usize>,
+    /// The page last clicked in a table on (a table continued over pages: which part).
+    pub table_page: Option<usize>,
     pub canvas: Canvas,
     pub cursor: Option<Cursor>,
     /// Formatting picked with no text selected: applied to what is typed next.
@@ -321,6 +323,7 @@ impl App {
             toolbar_band_paint: None,
             obj_page: HashMap::new(),
             drawable_page: Vec::new(),
+            table_page: None,
             canvas: Canvas::default(),
             cursor: None,
             typing_props: Vec::new(),
@@ -1080,11 +1083,13 @@ impl App {
 
     /// Table `id`'s part under page point `pt` (a table continued over pages), else its first.
     pub fn table_at(&self, id: ObjId, pt: egui::Pos2) -> Option<(&Drawable, &pg_core::kn_model::TableData)> {
+        // (each part's place is on its own page: only the clicked page's parts count)
         let parts: Vec<(&Drawable, &pg_core::kn_model::TableData)> = self
             .drawables
             .iter()
-            .filter(|d| d.id == id)
-            .filter_map(|d| match &d.kind {
+            .zip(&self.drawable_page)
+            .filter(|(d, pg)| d.id == id && self.table_page.is_none_or(|p| p == **pg))
+            .filter_map(|(d, _)| match &d.kind {
                 pg_core::kn_model::DrawableKind::Table(t) => Some((d, t)),
                 _ => None,
             })

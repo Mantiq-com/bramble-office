@@ -14,7 +14,7 @@ use pg_core::kn_format::ObjId;
 use pg_core::kn_model::tablecells::CellInput;
 use pg_core::kn_model::tableclip::{self, PasteMode, TableClip};
 use pg_core::kn_model::tablerows::Axis;
-use pg_core::kn_model::TableData;
+use pg_core::kn_model::{Drawable, DrawableKind, TableData};
 
 use crate::app::{App, Sel};
 
@@ -41,6 +41,8 @@ struct TableUi {
     edit_rows: usize,
     /// The cell's text before live writes (Escape puts it back).
     edit_orig: Option<String>,
+    /// The editor's selection last frame: byte range in its text.
+    edit_sel: Option<(usize, usize)>,
     /// The editor was opened by a double-click's press: its release, still to come, isn't a
     /// click outside the editor.
     edit_hold: bool,
@@ -94,7 +96,7 @@ fn select_range(app: &mut App, id: ObjId, anchor: (u32, u32), cursor: (u32, u32)
 pub fn select_cell_at(app: &mut App, id: ObjId, pt: egui::Pos2) {
     commit(app);
     if let Some((r, c)) = cell_at(app, id, pt) {
-        let (r, c) = app.table(id).and_then(|(_, t)| t.merge_at(r, c).map(|m| (m.row, m.col))).unwrap_or((r, c));
+        let (r, c) = part_row(app, id, r).and_then(|(t, lr)| t.merge_at(lr, c).map(|m| (t.row_map.get(m.row as usize).copied().unwrap_or(m.row), m.col))).unwrap_or((r, c));
         select_range(app, id, (r, c), (r, c));
         with(|u| u.tab_start = None);
     }
@@ -141,17 +143,84 @@ fn cell_text(t: &TableData, r: u32, c: u32) -> String {
 
 fn open_editor(app: &mut App, id: ObjId, r: u32, c: u32, typed: Option<String>) {
     let text = typed.unwrap_or_else(|| {
-        let cur = app.table(id).map(|(_, t)| cell_text(t, r, c)).unwrap_or_default();
+        let cur = table_cell_text(app, id, r, c);
         let f = app.doc().and_then(|d| d.formula_text(id, r, c));
         f.map(|f| if f.starts_with('=') { f } else { format!("={f}") }).unwrap_or(cur)
     });
     with(|u| u.cell = Some((id, r, c, text, true)));
 }
 
+/// The part of table `t` that shows its row `r` (a table continued over pages has one per
+/// page, each with only its rows), and the row's place in it.
+fn part_row(app: &App, t: ObjId, r: u32) -> Option<(&TableData, u32)> {
+    let mut first = None;
+    for d in app.drawables.iter().filter(|d| d.id == t) {
+        let DrawableKind::Table(td) = &d.kind else { continue };
+        if td.row_map.is_empty() {
+            return Some((td, r));
+        }
+        if let Some(i) = td.row_map.iter().position(|m| *m == r) {
+            return Some((td, i as u32));
+        }
+        first.get_or_insert(td);
+    }
+    first.map(|td| (td, r))
+}
+
+/// The table's row count (all its parts, when continued over pages).
+fn table_rows(app: &App, t: ObjId) -> u32 {
+    app.drawables
+        .iter()
+        .filter(|d| d.id == t)
+        .filter_map(|d| match &d.kind {
+            DrawableKind::Table(td) => Some(td.row_map.last().map_or(td.rows, |m| m + 1)),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// The text of the table's cell (r, c), whichever page shows it.
+fn table_cell_text(app: &App, t: ObjId, r: u32, c: u32) -> String {
+    part_row(app, t, r).map(|(td, lr)| cell_text(td, lr, c)).unwrap_or_default()
+}
+
 /// The storage of cell (r, c) when it's a rich text cell (as Word cells mostly are).
 fn rich_storage(app: &App, t: ObjId, r: u32, c: u32) -> Option<ObjId> {
-    let (_, td) = app.table(t)?;
-    td.rich.get((r * td.cols + c) as usize)?.as_ref().map(|b| b.storage)
+    let (td, lr) = part_row(app, t, r)?;
+    td.rich.get((lr * td.cols + c) as usize)?.as_ref().map(|b| b.storage)
+}
+
+/// Bold, italic … on the words selected in the cell being edited (a rich text cell): the typed
+/// text written first, then the change on the selection only. False when there's no such
+/// selection (the change is then the whole cells').
+pub fn format_selection(app: &mut App, label: &str, change: &crate::text::CharChange) -> bool {
+    let Some((id, r, c, text, _)) = with(|u| u.cell.clone()) else { return false };
+    let Some((a, b)) = with(|u| u.edit_sel).filter(|(a, b)| a < b && *b <= text.len()) else { return false };
+    let Some(st) = rich_storage(app, id, r, c) else { return false };
+    let change = change.clone();
+    app.edit(label, |d, h| {
+        if d.storage_text(st) != text {
+            let _ = write_typed(d, h, Some(st), id, r, c, &text);
+        }
+        pg_core::edit::set_char_props(d, h, st, a, b, &|cp| change.apply(cp));
+    });
+    app.flow_cache.forget_pieces();
+    true
+}
+
+/// The character look of the words selected in the cell being edited (for the Text tab).
+pub fn selection_char(app: &App) -> Option<pg_core::kn_model::CharStyle> {
+    let (id, r, c, _, _) = with(|u| u.cell.clone())?;
+    let (a, b) = with(|u| u.edit_sel).filter(|(a, b)| a < b)?;
+    let st = rich_storage(app, id, r, c)?;
+    let d = app.doc()?;
+    let text = d.storage_text(st);
+    let at = pg_core::kn_model::textedit::next_boundary_of(&text, a.min(text.len()));
+    let _ = b;
+    let ps = pg_core::edit::para_style_at(d, st, a);
+    let cs = pg_core::edit::char_style_at(d, st, at);
+    Some(pg_core::kn_model::style::char_style(&d.file, ps, cs))
 }
 
 /// Write text typed in the editor into cell (r, c). A rich text cell (`rich`, its storage)
@@ -169,7 +238,8 @@ fn write_typed(d: &mut pg_core::kn_model::Document, h: &mut pg_core::kn_model::e
 /// Write the cell being edited.
 pub fn commit(app: &mut App) {
     let Some((t, r, c, text, _)) = with(|u| u.cell.take()) else { return };
-    let old = app.table(t).map(|(_, td)| cell_text(td, r, c)).unwrap_or_default();
+    with(|u| u.edit_sel = None);
+    let old = table_cell_text(app, t, r, c);
     let formula = app.doc().and_then(|d| d.formula_text(t, r, c));
     let same_formula = formula.as_ref().is_some_and(|f| text.trim_start().starts_with('=') && f.trim_start_matches('=') == text.trim().trim_start_matches('='));
     if (text == old && formula.is_none()) || same_formula {
@@ -296,7 +366,7 @@ pub fn paste_cells(app: &mut App, text: &str) {
     let Some(s) = app.sel else { return };
     let t = s.table;
     let (r0, c0) = (s.block().0, s.block().1);
-    let (rows, cols) = app.table(t).map(|(_, td)| (td.rows, td.cols)).unwrap_or((0, 0));
+    let (rows, cols) = (table_rows(app, t), app.table(t).map_or(0, |(_, td)| td.cols));
     let text = text.to_string();
     app.edit("Paste", |d, h| {
         for (i, line) in text.lines().enumerate() {
@@ -323,7 +393,7 @@ pub fn paste_cells(app: &mut App, text: &str) {
 fn move_sel(app: &mut App, dr: i32, dc: i32, extend: bool) {
     let Some(s) = app.sel else { return };
     let Some((_, t)) = app.table(s.table) else { return };
-    let (rows, cols) = (t.rows as i32, t.cols as i32);
+    let (rows, cols) = (table_rows(app, s.table) as i32, t.cols as i32);
     let (r, c) = s.cursor;
     let nr = (r as i32 + dr).clamp(0, rows - 1) as u32;
     let nc = (c as i32 + dc).clamp(0, cols - 1) as u32;
@@ -336,7 +406,7 @@ fn move_sel(app: &mut App, dr: i32, dc: i32, extend: bool) {
 fn tab_move(app: &mut App, back: bool) {
     let Some(s) = app.sel else { return };
     let Some((_, t)) = app.table(s.table) else { return };
-    let (rows, cols) = (t.rows, t.cols);
+    let (rows, cols) = (table_rows(app, s.table), t.cols);
     let (r, c) = s.cursor;
     let start = with(|u| *u.tab_start.get_or_insert((s.table, r, c)));
     let (nr, nc) = if back {
@@ -425,6 +495,9 @@ struct View {
     zoom: f32,
     t: TableData,
     locked: bool,
+    /// The table's own row of each row shown here (a table continued over pages: this page's
+    /// part); empty when the whole table is shown.
+    rows: Vec<u32>,
 }
 
 impl View {
@@ -434,7 +507,28 @@ impl View {
     fn size(&self) -> (f32, f32) {
         (self.t.col_widths.iter().sum(), self.t.row_heights.iter().sum())
     }
+    /// A shown row's own row in the table.
+    fn model_row(&self, local: u32) -> u32 {
+        self.rows.get(local as usize).copied().unwrap_or(local)
+    }
+    /// Where the table's row `r` is shown here (None: on another page's part).
+    fn local_row(&self, r: u32) -> Option<u32> {
+        if self.rows.is_empty() {
+            return (r < self.t.rows).then_some(r);
+        }
+        self.rows.iter().position(|m| *m == r).map(|i| i as u32)
+    }
+    /// Table rows r0..=r1 as this part's rows (clipped to the rows shown here).
+    fn local_span(&self, r0: u32, r1: u32) -> Option<(u32, u32)> {
+        if self.rows.is_empty() {
+            return Some((r0, r1));
+        }
+        let a = self.rows.iter().position(|m| *m >= r0)?;
+        let b = self.rows.iter().rposition(|m| *m <= r1)?;
+        (a <= b).then_some((a as u32, b as u32))
+    }
     fn block(&self, r0: u32, c0: u32, r1: u32, c1: u32) -> Rect {
+        let Some((r0, r1)) = self.local_span(r0, r1) else { return Rect::NOTHING };
         let (x0, y0, _, _) = cell_box(&self.t, r0, c0);
         let (x1, y1, w1, h1) = cell_box(&self.t, r1, c1);
         Rect::from_two_pos(self.at(x0, y0), self.at(x1 + w1, y1 + h1))
@@ -447,12 +541,28 @@ impl View {
 
 fn view(app: &App, id: ObjId) -> Option<View> {
     let l = app.layout.as_ref()?;
-    let page = *app.obj_page.get(&id)?;
-    let (d, t) = app.table(id)?;
+    // a table continued over pages: the part holding the cell being edited or the selection's
+    // cursor (else the one last clicked, else the first)
+    let focus = with(|u| u.cell.as_ref().filter(|c| c.0 == id).map(|c| c.1)).or(app.sel.filter(|s| s.table == id).map(|s| s.cursor.0));
+    let parts: Vec<(usize, &Drawable, &TableData)> = app
+        .drawables
+        .iter()
+        .zip(&app.drawable_page)
+        .filter(|(d, _)| d.id == id)
+        .filter_map(|(d, pg)| match &d.kind {
+            DrawableKind::Table(t) => Some((*pg, d, t)),
+            _ => None,
+        })
+        .collect();
+    let (page, d, t) = focus
+        .and_then(|r| parts.iter().find(|(_, _, t)| t.row_map.is_empty() || t.row_map.contains(&r)))
+        .or_else(|| parts.iter().find(|(pg, _, _)| Some(*pg) == app.table_page))
+        .or(parts.first())
+        .copied()?;
     if d.geom.angle.rem_euclid(360.0) != 0.0 {
         return None;
     }
-    Some(View { id, page, origin: app.canvas.page_to_screen(l, page, egui::pos2(d.geom.x, d.geom.y)), zoom: app.canvas.zoom, t: t.clone(), locked: d.locked })
+    Some(View { id, page, origin: app.canvas.page_to_screen(l, page, egui::pos2(d.geom.x, d.geom.y)), zoom: app.canvas.zoom, t: t.clone(), locked: d.locked, rows: t.row_map.clone() })
 }
 
 /// The selected table's chrome, cell selection and cell editor (after the pages are drawn,
@@ -493,7 +603,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) -> bool {
             if let (Some(q), Some(s)) = (pointer, app.sel) {
                 let lp = v.local(q);
                 if let (Some(c), Some(r)) = (index_at(&v.t.col_widths, lp.x, true), index_at(&v.t.row_heights, lp.y, true)) {
-                    app.sel = Some(Sel { cursor: (r, c), ..s });
+                    app.sel = Some(Sel { cursor: (v.model_row(r), c), ..s });
                 }
             }
             ui.ctx().request_repaint();
@@ -1222,7 +1332,7 @@ fn cell_selection(app: &mut App, ui: &mut egui::Ui, v: &View, hot: &mut Vec<Rect
     }
     let Some(q) = ui.input(|i| i.pointer.latest_pos()) else { return };
     let lp = v.local(q);
-    let (to_r1, to_c1) = if down { (index_at(&v.t.row_heights, lp.y, true).unwrap_or(r1).max(r1), c1) } else { (r1, index_at(&v.t.col_widths, lp.x, true).unwrap_or(c1).max(c1)) };
+    let (to_r1, to_c1) = if down { (index_at(&v.t.row_heights, lp.y, true).map(|r| v.model_row(r)).unwrap_or(r1).max(r1), c1) } else { (r1, index_at(&v.t.col_widths, lp.x, true).unwrap_or(c1).max(c1)) };
     p.rect_stroke(v.block(r0, c0, to_r1, to_c1), 0.0, Stroke::new(3.0, yellow), StrokeKind::Middle);
     ui.ctx().request_repaint();
     if !ui.input(|i| i.pointer.primary_down()) {
@@ -1341,22 +1451,27 @@ fn rich_job(text: &str, orig: &str, runs: &[(usize, usize, egui::TextFormat)], b
 
 fn cell_editor(app: &mut App, ui: &mut egui::Ui, v: &View) -> Option<Rect> {
     let (id, r, c, mut text, first) = with(|u| u.cell.take())?;
-    if id != v.id || r >= v.t.rows || c >= v.t.cols {
+    // (r is the table's row; lr where this part shows it)
+    let Some(lr) = v.local_row(r).filter(|_| id == v.id && c < v.t.cols) else {
+        // (a cell on another page's part of this table: kept, drawn there next frame)
+        if id == v.id {
+            with(|u| u.cell = Some((id, r, c, text, first)));
+        }
         return None;
-    }
-    let (x, y, w, h) = cell_box(&v.t, r, c);
+    };
+    let (x, y, w, h) = cell_box(&v.t, lr, c);
     let cell = Rect::from_min_size(v.at(x, y), vec2(w, h) * v.zoom);
     let formula = text.trim_start().starts_with('=');
-    let style = v.t.cell_styles.get((r * v.t.cols + c) as usize).cloned().unwrap_or_default();
+    let style = v.t.cell_styles.get((lr * v.t.cols + c) as usize).cloned().unwrap_or_default();
     let c32 = |k: pg_core::kn_model::Color| Color32::from_rgba_unmultiplied((k.r * 255.0) as u8, (k.g * 255.0) as u8, (k.b * 255.0) as u8, (k.a * 255.0) as u8);
     // the cell's own text look (a rich text cell, as Word cells mostly are: its first run's)
-    let rich_style = v.t.rich.get((r * v.t.cols + c) as usize).and_then(|b| b.as_ref()).and_then(|b| b.paragraphs.iter().flat_map(|p| &p.runs).map(|run| run.style.clone()).find(|s| s.size > 0.0));
+    let rich_style = v.t.rich.get((lr * v.t.cols + c) as usize).and_then(|b| b.as_ref()).and_then(|b| b.paragraphs.iter().flat_map(|p| &p.runs).map(|run| run.style.clone()).find(|s| s.size > 0.0));
     let cs = rich_style.unwrap_or_else(|| style.text.clone());
     let font_px = if formula { 14.0 } else { (if cs.size > 0.0 { cs.size } else { 11.0 }) * v.zoom };
     let mut format = cell_text_format(app, ui, &cs, &style.para.line_spacing, font_px, v.zoom, formula);
     // a rich text cell's runs, each in its own look (Word cells: a line in italic grey under
     // one in black…), as byte ranges of its text
-    let rich_tb = if formula { None } else { v.t.rich.get((r * v.t.cols + c) as usize).and_then(|b| b.as_ref()).cloned() };
+    let rich_tb = if formula { None } else { v.t.rich.get((lr * v.t.cols + c) as usize).and_then(|b| b.as_ref()).cloned() };
     let runs: Vec<(usize, usize, egui::TextFormat)> = rich_tb
         .iter()
         .flat_map(|tb| tb.paragraphs.iter().flat_map(|p| p.runs.iter()))
@@ -1431,7 +1546,7 @@ fn cell_editor(app: &mut App, ui: &mut egui::Ui, v: &View) -> Option<Rect> {
         // while the text fits the cell, its first line sits on the page's own baseline (the
         // page sets it from the font's ascent and leading, lower than egui's)
         let top = if need <= cell.height() + 0.5 {
-            let tb = kn_render::table::cell_box(&v.t, (r * v.t.cols + c) as usize, if text.is_empty() { "x" } else { &text }, &style);
+            let tb = kn_render::table::cell_box(&v.t, (lr * v.t.cols + c) as usize, if text.is_empty() { "x" } else { &text }, &style);
             let tl = kn_render::text::layout(&mut app.canvas.tiles.renderer.fonts, &tb, w, h, false, false);
             // lines as far apart as the page sets them
             if let Some(pitch) = kn_ui::cellfmt::pitch(&tl.lines.iter().map(|l| (l.baseline, l.height)).collect::<Vec<_>>()) {
@@ -1471,6 +1586,16 @@ fn cell_editor(app: &mut App, ui: &mut egui::Ui, v: &View) -> Option<Rect> {
         .desired_width(rect.width());
     let out = edit.show(&mut child);
     let resp = out.response.clone();
+    // the selection, as bytes of the text (word-level bold, italic … : format_selection)
+    let sel = out.cursor_range.map(|cr| {
+        let [x, y] = cr.sorted_cursors();
+        let byte = |ci: usize| text.char_indices().nth(ci).map_or(text.len(), |(b, _)| b);
+        (byte(x.index.0), byte(y.index.0))
+    });
+    // (kept while the focus is away: a click on the inspector's Bold takes the focus first)
+    if sel.is_some() {
+        with(|u| u.edit_sel = sel);
+    }
     // the double-click that opened the editor pressed on the page, so egui takes its release
     // (some frames later with a real mouse) for a click elsewhere and drops the focus: keep it
     if with(|u| u.edit_hold) {
@@ -1546,7 +1671,7 @@ fn cell_editor(app: &mut App, ui: &mut egui::Ui, v: &View) -> Option<Rect> {
         let tid = id;
         // (a trailing new line counts as a line: a space holds it until Return writes the text)
         let value = if text.ends_with('\n') { format!("{text} ") } else { text.clone() };
-        let orig = app.table(tid).map(|(_, td)| cell_text(td, r, c)).unwrap_or_default();
+        let orig = table_cell_text(app, tid, r, c);
         with(|u| {
             u.edit_orig.get_or_insert(orig);
         });
