@@ -34,6 +34,7 @@ pub mod spell;
 pub mod sync;
 pub mod shapelib;
 pub mod tbcustom;
+pub mod tblabels;
 pub mod theme;
 pub mod touch;
 pub mod update;
@@ -75,6 +76,12 @@ pub fn pointer_over_window(ctx: &egui::Context) -> bool {
 /// the window (`width` when there's room, narrower on a phone), its contents scrolling when they
 /// are taller than the window. `body` draws the contents.
 pub fn fitted_window<R>(ctx: &egui::Context, title: &str, open: &mut bool, width: f32, body: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+    fitted_window_with(ctx, title, title, true, open, width, body)
+}
+
+/// `fitted_window` with its own id (so its title can change, as macOS Settings windows name the
+/// pane shown), and whether Escape closes it (macOS Settings windows don't).
+pub fn fitted_window_with<R>(ctx: &egui::Context, id: &str, title: &str, escape_closes: bool, open: &mut bool, width: f32, body: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
     // (inside the window's own edge, not out in its shadow margin)
     let area = crate::winframe::inner_rect(ctx).shrink(8.0);
     // (the content's width: room left for the window's own margins and outline on each side)
@@ -84,6 +91,7 @@ pub fn fitted_window<R>(ctx: &egui::Context, title: &str, open: &mut bool, width
     let body_h = (area.height() - 60.0).max(120.0);
     let mut close = false;
     let out = egui::Window::new(title)
+        .id(egui::Id::new(("fitted-window", id)))
         // (its own header, not egui's title bar: egui sized that from the last frame's content, so
         // on some widths it stopped short of the frame and the × sat inside the edge)
         .title_bar(false)
@@ -98,27 +106,54 @@ pub fn fitted_window<R>(ctx: &egui::Context, title: &str, open: &mut bool, width
             ui.set_width(w);
             let (r, _) = ui.allocate_exact_size(egui::vec2(w, 30.0), egui::Sense::hover());
             ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, title, egui::FontId::proportional(16.0), crate::theme::TEXT());
-            let x = egui::Rect::from_center_size(egui::pos2(r.right() - 12.0, r.center().y), egui::vec2(24.0, 24.0));
+            // (the × as Post's own window buttons sit: an 11 pt circle whose edge is 14 pt in
+            // from the window's right edge, measured from the frame, not from the content)
+            let edge_r = r.right() + ui.style().spacing.window_margin.right as f32;
+            let x = egui::Rect::from_center_size(egui::pos2(edge_r - CLOSE_INSET - 11.0, r.center().y), egui::vec2(22.0, 22.0));
             let xr = ui.interact(x, ui.id().with("fitted-close"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
             if xr.hovered() {
-                ui.painter().circle_filled(x.center(), 12.0, crate::usertheme::color("control-hover-bg", crate::theme::gray(0x44)));
+                ui.painter().circle_filled(x.center(), 11.0, crate::usertheme::color("control-hover-bg", crate::theme::gray(0x44)));
             }
-            let (c, k) = (x.center(), 5.0);
+            let (c, k) = (x.center(), 4.5);
             let st = egui::Stroke::new(1.5, crate::theme::TEXT_DIM());
             ui.painter().line_segment([c + egui::vec2(-k, -k), c + egui::vec2(k, k)], st);
             ui.painter().line_segment([c + egui::vec2(-k, k), c + egui::vec2(k, -k)], st);
             // (Esc is a shortcut field's while it waits for keys: keys::recording)
-            close |= xr.clicked() || (!crate::keys::recording(ctx) && ui.input(|i| i.key_pressed(egui::Key::Escape)));
-            ui.separator();
+            close |= xr.clicked() || (escape_closes && !crate::keys::recording(ctx) && ui.input(|i| i.key_pressed(egui::Key::Escape)));
+            // (the hairline from the content's left edge to its right: the same inset each side)
+            hairline(ui, r.x_range());
             // (a floating scroll bar, over the content as on macOS / iOS: it adds no width)
             ui.spacing_mut().scroll.floating = true;
-            egui::ScrollArea::vertical().max_height(body_h - 40.0).auto_shrink([false, true]).show(ui, |ui| body(ui)).inner
+            // (as tall as its content was last frame, up to the window's height: a scroll area
+            // in an egui window otherwise stays at the window's first size, 420 points, and cut
+            // off taller contents that fit)
+            let tall_id = ui.id().with("fitted-content-h");
+            let max_h = body_h - 40.0;
+            let last: f32 = ui.ctx().data(|d| d.get_temp(tall_id)).unwrap_or(0.0);
+            let out = egui::ScrollArea::vertical().max_height(max_h).min_scrolled_height(last.min(max_h)).auto_shrink([false, true]).show(ui, |ui| body(ui));
+            let h = out.content_size.y;
+            if (h - last).abs() > 0.5 {
+                ui.ctx().data_mut(|d| d.insert_temp(tall_id, h));
+                ui.ctx().request_repaint();
+            }
+            out.inner
         })
         .and_then(|r| r.inner);
     if close {
         *open = false;
     }
     out
+}
+
+/// The ×'s circle's inset from a fitted window's right edge (Post's window buttons: 14 pt).
+pub const CLOSE_INSET: f32 = 14.0;
+
+/// A full-width hairline across `x` (a fitted window's dividers: drawn, not egui's separator,
+/// so its ends sit exactly where asked whatever the content does later in the frame).
+pub fn hairline(ui: &mut egui::Ui, x: egui::Rangef) {
+    let (sr, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 9.0), egui::Sense::hover());
+    let px = 1.0 / ui.ctx().pixels_per_point();
+    ui.painter().hline(x, (sr.center().y / px).round() * px + px / 2.0, egui::Stroke::new(px.max(1.0), ui.visuals().widgets.noninteractive.bg_stroke.color));
 }
 
 /// A Settings pane's two columns (labels, then their controls); narrower than a phone's width,

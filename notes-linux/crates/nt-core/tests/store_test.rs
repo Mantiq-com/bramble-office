@@ -628,3 +628,52 @@ fn only_a_new_note_left_empty_is_thrown_away() {
         assert!(st.note(id).is_ok());
     }
 }
+
+/// A body copied from another note keeps its inline tokens' ids (Duplicate, a paste, a synced
+/// copy): saving it used to insert a second row with the same ZIDENTIFIER and fail with
+/// "UNIQUE constraint failed: ZICCLOUDSYNCINGOBJECT.ZIDENTIFIER".
+#[test]
+fn copied_inline_tokens_get_their_own_ids() {
+    let d = common::scratch("store-copied-tokens");
+    let mut s = Store::open(&d).unwrap();
+    let tag = |alt: &str| {
+        let mut t = Span::token("", UTI_HASHTAG);
+        t.token.as_mut().unwrap().alt = alt.into();
+        t
+    };
+    let mut b = Body::from_lines("SOPHIA TRIVIA", &["**What object does Sophia use?**", "- High chair"]);
+    b.paragraphs.push(Paragraph { spans: vec![tag("#games")], ..Default::default() });
+    let a = s.create_note(None, &mut b).unwrap();
+    let a_tag = s.note(&a.id).unwrap().body.tokens().next().unwrap().id.clone();
+    // a second note made from the same body (Duplicate Note)
+    let mut copy = s.note(&a.id).unwrap().body;
+    let b_note = s.create_note(None, &mut copy).expect("a copied body saves");
+    // editing it and saving again (save_note, as the editor does), with the tag in twice
+    let mut n = s.note(&b_note.id).unwrap();
+    let mut twice = n.body.paragraphs.last().unwrap().clone();
+    twice.spans.push(Span::plain(" "));
+    twice.spans.push(Span::token(&a_tag, UTI_HASHTAG));
+    twice.spans.last_mut().unwrap().token.as_mut().unwrap().alt = "#games".into();
+    n.body.paragraphs.push(twice);
+    n.body.paragraphs[1].spans[0].text.push_str(" (edited)");
+    for _ in 0..2 {
+        s.save_note(&mut n).expect("saving the copy never hits the unique index");
+    }
+    let ids: Vec<String> = s.note(&b_note.id).unwrap().body.tokens().map(|t| t.id.clone()).collect();
+    assert_eq!(ids.len(), 3);
+    assert!(!ids.contains(&a_tag), "the copy has ids of its own");
+    assert_eq!(ids.iter().collect::<std::collections::HashSet<_>>().len(), 3, "and no id twice");
+    // the original keeps its token (and its id) across saves
+    let mut orig = s.note(&a.id).unwrap();
+    s.save_note(&mut orig).unwrap();
+    assert_eq!(s.note(&a.id).unwrap().body.tokens().next().unwrap().id, a_tag);
+    assert!(s.note(&b_note.id).unwrap().tags().iter().all(|t| t == "games"));
+    // no identifier twice, and every inline row belongs to a note that shows it
+    let c = rusqlite::Connection::open(s.path()).unwrap();
+    let dup: i64 = c.query_row("SELECT COUNT(*) FROM (SELECT ZIDENTIFIER FROM ZICCLOUDSYNCINGOBJECT GROUP BY ZIDENTIFIER HAVING COUNT(*) > 1)", [], |r| r.get(0)).unwrap();
+    assert_eq!(dup, 0);
+    let inline: i64 = c
+        .query_row("SELECT COUNT(*) FROM ZICCLOUDSYNCINGOBJECT WHERE ZTYPEUTI1 = ?1 AND IFNULL(ZMARKEDFORDELETION, 0) = 0", [UTI_HASHTAG], |r| r.get(0))
+        .unwrap();
+    assert_eq!(inline, 4, "one row for the original's tag, three for the copy's");
+}

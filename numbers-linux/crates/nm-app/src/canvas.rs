@@ -1971,6 +1971,9 @@ pub fn commit(app: &mut App) {
     let res = app.edit("Edit Cell", |d, h| {
         if text.trim_start().starts_with('=') && text.trim().len() > 1 {
             d.set_formula_text(h, e.table, row, e.col, &text)
+        } else if d.retype_rich_cell(h, e.table, row, e.col, &text) {
+            // (a rich text cell keeps its runs' looks)
+            Ok(())
         } else {
             nm_core::typed::set_typed(d, h, e.table, row, e.col, &text)
         }

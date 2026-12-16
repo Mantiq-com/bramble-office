@@ -959,6 +959,10 @@ impl App {
             if w.doc.undo(&mut self.hist) {
                 self.changed();
                 self.clamp_cursor();
+                // (a table cell's words back as they were: the page shapes them again)
+                if self.sel.is_some() {
+                    self.flow_cache.forget_pieces();
+                }
             }
         }
     }
@@ -968,6 +972,10 @@ impl App {
             if w.doc.redo(&mut self.hist) {
                 self.changed();
                 self.clamp_cursor();
+                // (a table cell's words back as they were: the page shapes them again)
+                if self.sel.is_some() {
+                    self.flow_cache.forget_pieces();
+                }
             }
         }
     }

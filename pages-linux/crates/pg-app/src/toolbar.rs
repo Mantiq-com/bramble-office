@@ -160,7 +160,6 @@ fn entry_width(ui: &egui::Ui, id: &str, mode: u8, alone: bool, customizing: bool
     match (id, mode) {
         (ZOOM, _) => 76.0,
         (_, 3) => text_w(label, 13.0) + 20.0,
-        (_, 1) => (text_w(label, 11.0) + 8.0).max(if alone { capsule::SOLO_W } else { 40.0 }),
         _ if alone => capsule::SOLO_W,
         _ => 40.0,
     }
@@ -219,7 +218,7 @@ fn cell(ui: &mut egui::Ui, rect: Rect, icon_rect: Rect, salt: (&str, usize), ico
             draw(ui.painter(), ir, icon, col);
         }
         if mode == 1 && kn_ui::theme::toolbar_labels() {
-            centered(ui.painter(), pos2(rect.center().x, rect.max.y - 7.0), text, label_font(), if enabled { theme::TEXT_DIM() } else { kn_ui::usertheme::color("disabled", theme::gray(0x70)) });
+            kn_ui::tblabels::push(rect.center().x, rect.max.y - 7.0, text, if enabled { theme::TEXT_DIM() } else { kn_ui::usertheme::color("disabled", theme::gray(0x70)) });
         }
     }
     resp
@@ -455,7 +454,7 @@ pub fn toolbar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
             ui.painter().galley(pos2(x0, cy - g.size().y / 2.0), g, theme::TEXT());
             draw(ui.painter(), Rect::from_center_size(pos2(x0 + total - 5.0, cy + 1.0), vec2(10.0, 10.0)), Icon::ChevronDown, theme::TEXT());
             if mode == 1 {
-                centered(ui.painter(), pos2(r.center().x, r.max.y - 7.0), "Zoom", label_font(), theme::TEXT_DIM());
+                kn_ui::tblabels::push(r.center().x, r.max.y - 7.0, "Zoom", theme::TEXT_DIM());
             }
             if resp.drag_started() {
                 grabbed = Some((resp.clone(), i));
@@ -505,6 +504,8 @@ pub fn toolbar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
         });
     }
     crate::chrome::paint_capsules(ui, painter_idx, &caps);
+    // (Icon and Text: the titles under the icons, the cells kept at their Icon Only widths)
+    kn_ui::tblabels::paint(ui.painter(), label_font());
     if let Some((resp, i)) = grabbed {
         if let Some(k) = index[i] {
             app.tb.custom.grab(&resp, k, &list[i]);

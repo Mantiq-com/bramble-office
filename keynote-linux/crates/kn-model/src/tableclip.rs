@@ -50,11 +50,38 @@ pub struct CellCopy {
     /// The cell's stored value (a number stays a number whatever its format shows, text that
     /// looks like a number stays text). None: what `shown` parses as.
     pub value: Option<CellValue>,
+    /// A rich text cell's words with their runs (Word cells, a cell with words in several
+    /// looks): pasted, the cell is rich again with each run's font, size, B I U S and colour.
+    pub rich: Option<RichCell>,
+}
+
+/// A rich text cell's text and its runs (byte ranges of `text`, each with its look).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct RichCell {
+    pub text: String,
+    pub runs: Vec<(usize, usize, CharStyle)>,
+    /// Its paragraphs' alignment (byte ranges of `text`).
+    pub paras: Vec<(usize, usize, Align)>,
+}
+
+impl RichCell {
+    /// From a table's rich text box (None when every run looks the same as the cell's own
+    /// text style: nothing a plain cell wouldn't show).
+    pub fn of(tb: &crate::TextBox, cell: Option<&TableCellStyle>) -> Option<RichCell> {
+        let runs: Vec<(usize, usize, CharStyle)> = tb.paragraphs.iter().flat_map(|p| p.runs.iter()).filter(|r| r.end > r.start && r.end <= tb.text.len()).map(|r| (r.start, r.end, r.style.clone())).collect();
+        if runs.is_empty() {
+            return None;
+        }
+        let plain = cell.is_some_and(|c| runs.iter().all(|(_, _, s)| s.font_name == c.text.font_name && s.size == c.text.size && s.bold == c.text.bold && s.italic == c.text.italic && s.underline == c.text.underline && s.strike == c.text.strike && s.color == c.text.color));
+        let paras: Vec<(usize, usize, Align)> = tb.paragraphs.iter().filter(|p| p.end <= tb.text.len()).map(|p| (p.start, p.end, p.align)).collect();
+        let aligned = paras.iter().any(|(_, _, a)| !matches!(a, Align::Natural | Align::Left) && cell.is_none_or(|c| c.align != *a));
+        (!plain || aligned).then(|| RichCell { text: tb.text.clone(), runs, paras })
+    }
 }
 
 impl Default for CellCopy {
     fn default() -> Self {
-        CellCopy { formula: None, shown: String::new(), format: CellFormat::Automatic, style: None, covered: false, edges: Default::default(), outline: None, region: 3, value: None }
+        CellCopy { formula: None, shown: String::new(), format: CellFormat::Automatic, style: None, covered: false, edges: Default::default(), outline: None, region: 3, value: None, rich: None }
     }
 }
 
@@ -378,8 +405,44 @@ pub fn write_cell(d: &mut Document, hist: &mut History, t: ObjId, job: &Job, mod
             }
         }
     }
+    write_rich(d, hist, t, r, c, cc);
     write_edges(d, hist, t, job);
     Ok(())
+}
+
+/// A copied rich text cell's words written rich again, each run with its look (plain Paste:
+/// Paste and Match Style keeps the destination's).
+fn write_rich(d: &mut Document, hist: &mut History, t: ObjId, r: u32, c: u32, cc: &CellCopy) {
+    let Some(rt) = cc.rich.as_ref().filter(|_| cc.formula.is_none()) else { return };
+    let Ok(sid) = d.set_cell_rich(hist, t, r, c, &rt.text) else { return };
+    // (the stored text may spell paragraph breaks differently: runs go by character count)
+    let stored = d.storage_text(sid);
+    let at = |byte: usize| -> usize {
+        let n = rt.text[..byte.min(rt.text.len())].chars().count();
+        stored.char_indices().nth(n).map_or(stored.len(), |(i, _)| i)
+    };
+    for (a, b, st) in &rt.runs {
+        let (a, b) = (at(*a), at(*b));
+        if a >= b {
+            continue;
+        }
+        let mut props = vec![TextProp::Bold(st.bold), TextProp::Italic(st.italic), TextProp::Underline(st.underline), TextProp::Strike(st.strike), TextProp::Color(st.color)];
+        if st.size > 0.0 {
+            props.push(TextProp::Size(st.size));
+        }
+        if !st.font_name.is_empty() {
+            props.push(TextProp::Font(st.font_name.clone()));
+        }
+        for p in &props {
+            d.set_text_prop_range(hist, sid, a, b, p);
+        }
+    }
+    for (a, b, al) in &rt.paras {
+        let (a, b) = (at(*a), at(*b).max(at(*a) + 1).min(stored.len()));
+        if a < b {
+            d.set_para_prop_range(hist, sid, a, b, &TextProp::Align(*al));
+        }
+    }
 }
 
 /// A pasted cell's borders: the copied cell's own (lines like its table's usual grid are the
@@ -555,6 +618,7 @@ pub fn read(doc: &Document, t: ObjId, block: (u32, u32, u32, u32), whole: bool) 
                 outline,
                 region: region(&td, r, c),
                 value: values.get(&(r, c)).cloned(),
+                rich: if formulas.contains(&(r, c)) { None } else { td.rich.get(i).and_then(|b| b.as_ref()).and_then(|tb| RichCell::of(tb, td.cell_styles.get(i))) },
             });
         }
     }
@@ -855,6 +919,29 @@ fn align_of(n: Option<u32>) -> Align {
     }
 }
 
+/// A run's look in the clipboard JSON: font, size, B I U S, colour.
+fn char_j(t: &CharStyle) -> Value {
+    json!({ "font": t.font_name, "size": t.size, "b": t.bold, "i": t.italic, "u": t.underline, "x": t.strike, "color": color_j(&t.color) })
+}
+
+fn char_of(v: &Value) -> CharStyle {
+    let mut t = CharStyle::default();
+    if let Some(f) = str_of(v, "font") {
+        t.font_name = f.to_string();
+    }
+    if let Some(sz) = v.get("size").and_then(Value::as_f64) {
+        t.size = sz as f32;
+    }
+    t.bold = bool_of(v, "b").unwrap_or(false);
+    t.italic = bool_of(v, "i").unwrap_or(false);
+    t.underline = bool_of(v, "u").unwrap_or(false);
+    t.strike = bool_of(v, "x").unwrap_or(false);
+    if let Some(c) = v.get("color").and_then(color_of) {
+        t.color = c;
+    }
+    t
+}
+
 fn style_j(s: &TableCellStyle) -> Value {
     let t = &s.text;
     let (lk, lv) = match s.para.line_spacing {
@@ -1039,6 +1126,7 @@ impl TableClip {
                     "o": c.outline.as_ref().map(edges_j),
                     "rg": c.region,
                     "v": value_j(&c.value),
+                    "rt": c.rich.as_ref().map(|rt| json!({ "t": rt.text, "r": rt.runs.iter().map(|(a, b, st)| json!([a, b, char_j(st)])).collect::<Vec<_>>(), "p": rt.paras.iter().map(|(a, b, al)| json!([a, b, align_n(*al)])).collect::<Vec<_>>() })),
                 })
             })
             .collect();
@@ -1083,6 +1171,22 @@ impl TableClip {
                 outline: c.get("o").filter(|o| !o.is_null()).map(edges_of),
                 region: u32_of(c, "rg").unwrap_or(3).min(3) as u8,
                 value: c.get("v").and_then(value_of),
+                rich: c.get("rt").filter(|r| !r.is_null()).and_then(|r| {
+                    let text = str_of(r, "t")?.to_string();
+                    let runs: Vec<(usize, usize, CharStyle)> = r
+                        .get("r")?
+                        .as_array()?
+                        .iter()
+                        .filter_map(|x| Some((x.get(0)?.as_u64()? as usize, x.get(1)?.as_u64()? as usize, char_of(x.get(2)?))))
+                        .filter(|(a, b, _)| a < b && *b <= text.len() && text.is_char_boundary(*a) && text.is_char_boundary(*b))
+                        .collect();
+                    let paras: Vec<(usize, usize, Align)> = r
+                        .get("p")
+                        .and_then(Value::as_array)
+                        .map(|a| a.iter().filter_map(|x| Some((x.get(0)?.as_u64()? as usize, x.get(1)?.as_u64()? as usize, align_of(x.get(2).and_then(Value::as_u64).map(|n| n as u32))))).filter(|(a, b, _)| a <= b && *b <= text.len() && text.is_char_boundary(*a) && text.is_char_boundary(*b)).collect())
+                        .unwrap_or_default();
+                    (!runs.is_empty()).then_some(RichCell { text, runs, paras })
+                }),
             })
             .collect();
         cells.resize((rows * cols) as usize, CellCopy::default());
@@ -2098,6 +2202,42 @@ mod tests {
             }
         }
         out
+    }
+
+    /// Typing in a rich text cell (two lines in two looks): the table's text follows the new
+    /// words (not the value stored when it was made) and the second line keeps its italic.
+    #[test]
+    fn retyped_rich_cell_keeps_its_looks() {
+        let (mut d, t) = doc();
+        let mut h = History::default();
+        d.begin(&mut h, "t");
+        let sid = d.set_cell_rich(&mut h, t, 1, 1, "Conflict resolution (Devon)\nRésolution (Devon)").unwrap();
+        let second = "Conflict resolution (Devon)\n".len();
+        d.set_text_prop_range(&mut h, sid, second, second + "Résolution (Devon)".len(), &TextProp::Italic(true));
+        d.end(&mut h);
+        d.begin(&mut h, "t");
+        assert!(d.retype_rich_cell(&mut h, t, 1, 1, "Conflict resolution\nRésolution (Devon)"));
+        d.end(&mut h);
+        let td = table_data(&d, t).unwrap();
+        let i = (td.cols + 1) as usize;
+        assert_eq!(td.cells[i], "Conflict resolution\nRésolution (Devon)");
+        let tb = td.rich[i].as_ref().unwrap();
+        let last = tb.paragraphs.last().unwrap().runs.last().unwrap();
+        assert!(last.style.italic, "{:?}", tb.paragraphs);
+        assert!(!tb.paragraphs[0].runs[0].style.italic);
+    }
+
+    /// A rich text cell's runs and paragraph alignment go through the clipboard (a Word
+    /// cell's two lines in their own looks).
+    #[test]
+    fn rich_cell_round_trip() {
+        let mut c = TableClip::plain(1, 1);
+        let bold = CharStyle { bold: true, font_name: "Poppins".into(), size: 10.0, ..CharStyle::default() };
+        let grey = CharStyle { italic: true, color: Color { r: 0.33, g: 0.33, b: 0.33, a: 1.0 }, ..bold.clone() };
+        c.cells[0].shown = "Before break\nAvant la pause".into();
+        c.cells[0].rich = Some(RichCell { text: "Before break\nAvant la pause".into(), runs: vec![(0, 12, bold), (13, 27, grey)], paras: vec![(0, 12, Align::Right), (13, 27, Align::Right)] });
+        let back = TableClip::from_html(&c.to_html()).unwrap();
+        assert_eq!(back.cells[0].rich, c.cells[0].rich);
     }
 
     #[test]

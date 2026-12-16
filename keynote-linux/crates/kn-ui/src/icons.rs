@@ -786,3 +786,41 @@ pub fn paint_menu_icon(ui: &egui::Ui, center: Pos2, icon: Icon, enabled: bool) {
     let ir = Rect::from_center_size(center, vec2(16.0, 16.0));
     draw(ui.painter(), ir, icon, col);
 }
+
+/// The vertical alignment buttons' icons (top, middle, bottom: `i` 0, 1, 2), as Apple's: a
+/// line with arrows pointing at it, drawn with round caps and solid arrowheads.
+pub fn valign(pt: &egui::Painter, r: egui::Rect, i: usize, col: egui::Color32) {
+    let st = egui::Stroke::new(1.6, col);
+    let c = r.center();
+    let half = 7.0;
+    // an arrow whose tip touches `tip` (pointing up when `up`)
+    let arrow = |tip_y: f32, tail_y: f32| {
+        let dir = if tail_y > tip_y { 1.0 } else { -1.0 };
+        let head = 4.5;
+        let base = tip_y + dir * head;
+        pt.line_segment([egui::pos2(c.x, base), egui::pos2(c.x, tail_y)], st);
+        pt.circle_filled(egui::pos2(c.x, tail_y), st.width / 2.0, col);
+        pt.add(egui::Shape::convex_polygon(vec![egui::pos2(c.x, tip_y), egui::pos2(c.x + 3.6, base + dir * 0.4), egui::pos2(c.x - 3.6, base + dir * 0.4)], col, egui::Stroke::NONE));
+    };
+    let bar = |y: f32| {
+        pt.line_segment([egui::pos2(c.x - half, y), egui::pos2(c.x + half, y)], st);
+        for x in [c.x - half, c.x + half] {
+            pt.circle_filled(egui::pos2(x, y), st.width / 2.0, col);
+        }
+    };
+    match i {
+        0 => {
+            bar(c.y - 7.0);
+            arrow(c.y - 5.0, c.y + 7.0);
+        }
+        1 => {
+            bar(c.y);
+            arrow(c.y - 2.0, c.y - 8.5);
+            arrow(c.y + 2.0, c.y + 8.5);
+        }
+        _ => {
+            bar(c.y + 7.0);
+            arrow(c.y + 5.0, c.y - 7.0);
+        }
+    }
+}

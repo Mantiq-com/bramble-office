@@ -721,7 +721,7 @@ fn layout_at_scale(fonts: &mut Fonts, tb: &TextBox, width: Option<f32>, scale: f
             tl.highlights.push((hx + indent, hy + y, hw, hh, c));
         }
         // list label on the first line
-        let has_text = !tb.text[p.start..p.end].trim().is_empty();
+        let has_text = fonts.empty_list_labels || !tb.text[p.start..p.end].trim().is_empty();
         if let (Some(label), Some(first), true) = (&p.label, sh.lines.first(), has_text) {
             let cs = p.runs.first().map(|r| r.style.clone()).unwrap_or_default();
             let text = match label {

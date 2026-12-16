@@ -87,6 +87,9 @@ pub struct Fonts {
     /// for fonts that aren't installed, lines from the font's own (OS/2 win) height, Word's line
     /// spacing. Off: as Keynote / Pages do. Set by the app for the document being laid out.
     pub word: bool,
+    /// A list paragraph with no text yet still shows its bullet or number (Pages, Word: the
+    /// new item after Return). Off: as Keynote draws slides.
+    pub empty_list_labels: bool,
     win: HashMap<fontdb::ID, Option<(f32, f32, f32)>>,
     /// Installed metric-matched stand-ins (read on the first missing font).
     stand_ins: Option<Vec<StandIn>>,
@@ -362,6 +365,7 @@ impl Fonts {
             resolved: HashMap::new(),
             outlines: HashMap::new(),
             word: false,
+            empty_list_labels: false,
             win: HashMap::new(),
             stand_ins: None,
             absorbed_fetched: 0,
@@ -806,4 +810,10 @@ mod stand_in_tests {
         assert!(f.absorb_fetched());
         assert!(!f.absorb_fetched());
     }
+}
+
+/// A matched stand-in's font file by PostScript name ("Verdun-Bold"): for apps that draw text
+/// themselves (Post's mail view) and want the same metric-matched faces the renderer uses.
+pub fn matched_font(ps_name: &str) -> Option<&'static [u8]> {
+    crate::fonts_matched::MATCHED.iter().find(|(n, _)| *n == ps_name).map(|(_, b)| *b)
 }

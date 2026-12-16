@@ -112,6 +112,8 @@ pub fn edit_cell_at(app: &mut App, id: ObjId, pt: egui::Pos2) {
     if let Some(s) = app.sel {
         open_editor(app, s.table, s.cursor.0, s.cursor.1, None);
         with(|u| u.edit_hold = true);
+        // (editing the words: the inspector shows their Text tab, as Pages)
+        app.insp_tab = crate::app::InspTab::Text;
     }
 }
 
@@ -183,6 +185,9 @@ pub fn commit(app: &mut App) {
             r2
         }
     });
+    // (the page shapes the cell's words again: its cached lines are keyed by the table's
+    // anchor, which typing doesn't change)
+    app.flow_cache.forget_pieces();
     if let Some(Err(e)) = res {
         app.notify(format!("Couldn't change the cell: {e}"));
     }
@@ -644,6 +649,7 @@ pub fn api_action(app: &mut App, a: &str) {
                         d.recalc_formulas(h, id);
                         r2
                     });
+                    app.flow_cache.forget_pieces();
                 }
             }
         }
@@ -1291,6 +1297,48 @@ fn cell_text_format(app: &mut App, ui: &egui::Ui, cs: &pg_core::kn_model::CharSt
 /// The cell editor, in the cell's own size, colour and alignment (a formula gets Keydeck's
 /// formula bar). Return enters the cell, Shift+Return starts a new line in it, Tab moves on,
 /// Escape cancels. Returns the editor's screen rect.
+/// The editor's text laid out in the rich cell's runs: what's unchanged from `orig` (the
+/// same start and end) keeps its run's look, typed text takes the look before it.
+fn rich_job(text: &str, orig: &str, runs: &[(usize, usize, egui::TextFormat)], base: &egui::TextFormat) -> egui::text::LayoutJob {
+    let pre = orig.char_indices().zip(text.chars()).take_while(|((_, a), b)| a == b).last().map_or(0, |((i, a), _)| i + a.len_utf8());
+    let max_suf = (orig.len() - pre).min(text.len() - pre);
+    let suf = orig.chars().rev().zip(text.chars().rev()).take_while(|(a, b)| a == b).scan(0usize, |n, (a, _)| {
+        *n += a.len_utf8();
+        (*n <= max_suf).then_some(a.len_utf8())
+    }).sum::<usize>();
+    // the run at a place in `orig` (the one before it between runs: paragraph breaks)
+    let run_at = |o: usize| -> usize {
+        runs.iter().position(|(a, b, _)| o >= *a && o < *b).or_else(|| runs.iter().rposition(|(a, _, _)| *a <= o)).unwrap_or(0)
+    };
+    let mut job = egui::text::LayoutJob::default();
+    let mut cur: Option<(usize, usize)> = None; // (run, start byte in text)
+    for (j, _) in text.char_indices().chain(std::iter::once((text.len(), ' '))) {
+        let k = if j >= text.len() {
+            usize::MAX
+        } else if j < pre {
+            run_at(j)
+        } else if j >= text.len() - suf {
+            run_at(orig.len() - (text.len() - j))
+        } else {
+            run_at(pre.saturating_sub(1))
+        };
+        match cur {
+            Some((rk, start)) if rk != k => {
+                let mut f = runs[rk].2.clone();
+                f.line_height = base.line_height;
+                job.append(&text[start..j], 0.0, f);
+                cur = Some((k, j));
+            }
+            None => cur = Some((k, j)),
+            _ => {}
+        }
+    }
+    if job.sections.is_empty() {
+        job = egui::text::LayoutJob::single_section(text.to_string(), base.clone());
+    }
+    job
+}
+
 fn cell_editor(app: &mut App, ui: &mut egui::Ui, v: &View) -> Option<Rect> {
     let (id, r, c, mut text, first) = with(|u| u.cell.take())?;
     if id != v.id || r >= v.t.rows || c >= v.t.cols {
@@ -1306,6 +1354,19 @@ fn cell_editor(app: &mut App, ui: &mut egui::Ui, v: &View) -> Option<Rect> {
     let cs = rich_style.unwrap_or_else(|| style.text.clone());
     let font_px = if formula { 14.0 } else { (if cs.size > 0.0 { cs.size } else { 11.0 }) * v.zoom };
     let mut format = cell_text_format(app, ui, &cs, &style.para.line_spacing, font_px, v.zoom, formula);
+    // a rich text cell's runs, each in its own look (Word cells: a line in italic grey under
+    // one in black…), as byte ranges of its text
+    let rich_tb = if formula { None } else { v.t.rich.get((r * v.t.cols + c) as usize).and_then(|b| b.as_ref()).cloned() };
+    let runs: Vec<(usize, usize, egui::TextFormat)> = rich_tb
+        .iter()
+        .flat_map(|tb| tb.paragraphs.iter().flat_map(|p| p.runs.iter()))
+        .filter(|run| run.end > run.start)
+        .map(|run| {
+            let px = (if run.style.size > 0.0 { run.style.size } else { 11.0 }) * v.zoom;
+            (run.start, run.end, cell_text_format(app, ui, &run.style, &style.para.line_spacing, px, v.zoom, false))
+        })
+        .collect();
+    let orig_rich = rich_tb.map(|tb| tb.text).unwrap_or_default();
     let measure = |ui: &egui::Ui, t: &str, w: f32| {
         let mut job = egui::text::LayoutJob::single_section(t.to_string(), format.clone());
         job.wrap.max_width = w;
@@ -1395,7 +1456,7 @@ fn cell_editor(app: &mut App, ui: &mut egui::Ui, v: &View) -> Option<Rect> {
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     let fmt = format.clone();
     let mut layouter = move |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
-        let mut job = egui::text::LayoutJob::single_section(buf.as_str().to_string(), fmt.clone());
+        let mut job = if runs.is_empty() { egui::text::LayoutJob::single_section(buf.as_str().to_string(), fmt.clone()) } else { rich_job(buf.as_str(), &orig_rich, &runs, &fmt) };
         job.wrap.max_width = wrap;
         job.halign = halign;
         ui.fonts_mut(|f| f.layout_job(job))
@@ -1436,6 +1497,17 @@ fn cell_editor(app: &mut App, ui: &mut egui::Ui, v: &View) -> Option<Rect> {
         with(|u| u.cell = Some((id, r, c, text, false)));
         return Some(area);
     }
+    // Escape in words: done, the words kept (Pages: Escape leaves the text and selects the
+    // cell); a formula's Escape (or its ✕) cancels it, as Values
+    if esc && !formula {
+        with(|u| {
+            u.cell = Some((id, r, c, text, false));
+            u.edit_orig = None;
+        });
+        commit(app);
+        app.sel = Some(Sel::cell(id, r, c));
+        return Some(area);
+    }
     if esc || cancel {
         // the text written while typing goes back to what the cell held
         if let Some(orig) = with(|u| u.edit_orig.take()) {
@@ -1445,10 +1517,21 @@ fn cell_editor(app: &mut App, ui: &mut egui::Ui, v: &View) -> Option<Rect> {
                 d.recalc_formulas(h, id);
                 r2
             });
+            app.flow_cache.forget_pieces();
         }
         return Some(area);
     }
-    if resp.lost_focus() || enter || tab || back_tab || accept {
+    // a click outside the page (the inspector: its Text tab formats this cell) leaves the
+    // editor open; a click back in the cell takes up the typing again
+    let pointer = ui.input(|i| i.pointer.interact_pos());
+    let off_page = pointer.is_some_and(|p| !ui.clip_rect().contains(p));
+    if resp.lost_focus() && off_page && !(enter || tab || back_tab || accept) {
+        with(|u| u.cell = Some((id, r, c, text, false)));
+        return Some(area);
+    }
+    // (not typing, and a press on the page outside the cell: done)
+    let pressed_elsewhere = !resp.has_focus() && ui.input(|i| i.pointer.primary_pressed()) && pointer.is_some_and(|p| ui.clip_rect().contains(p) && !area.contains(p));
+    if resp.lost_focus() || enter || tab || back_tab || accept || pressed_elsewhere {
         with(|u| u.cell = Some((id, r, c, text, false)));
         commit(app);
         app.sel = Some(Sel::cell(id, r, c));
@@ -1473,6 +1556,7 @@ fn cell_editor(app: &mut App, ui: &mut egui::Ui, v: &View) -> Option<Rect> {
             d.recalc_formulas(h, tid);
             r2
         });
+        app.flow_cache.forget_pieces();
     }
     with(|u| u.cell = Some((id, r, c, text, false)));
     Some(area)
@@ -1742,4 +1826,8 @@ mod clip_tests {
         assert!(s.starts_with("Total|Color(Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 })|truefalse"), "{s}");
         assert_eq!(a.doc().unwrap().cell_values(t).get(&(1, 2)), Some(&pg_core::kn_model::table::CellValue::Number(12.0)));
     }
+
+
+
+
 }

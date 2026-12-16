@@ -45,7 +45,9 @@ pub fn target(app: &App) -> Option<Target> {
 pub(crate) fn char_style(app: &App, t: &Target) -> CharStyle {
     let Some(d) = app.doc() else { return CharStyle::default() };
     let ps = pg_core::edit::para_style_at(d, t.storage, t.a);
-    let at = if t.a < t.b { t.a + 1 } else { t.a };
+    // (the selection's first character: the byte after its start would land inside a
+    // character of several bytes, such as an em dash)
+    let at = if t.a < t.b { pg_core::kn_model::textedit::next_boundary_of(&d.storage_text(t.storage), t.a) } else { t.a };
     let cs = pg_core::edit::char_style_at(d, t.storage, at);
     let mut s = kn_model::style::char_style(&d.file, ps, cs);
     if t.a == t.b {
@@ -374,7 +376,7 @@ fn style_tab(app: &mut App, ui: &mut egui::Ui, t: &Target) {
     ui.add_space(6.0);
     row(ui, "Character Styles", |ui| {
         let styles = app.doc().map(|d| d.character_styles()).unwrap_or_default();
-        let cur = app.doc().and_then(|d| pg_core::edit::char_style_at(d, t.storage, if t.a < t.b { t.a + 1 } else { t.a })).and_then(|id| app.doc().map(|d| pg_core::edit::named_style(d, Some(id)).1)).filter(|n| !n.is_empty()).unwrap_or_else(|| "None".into());
+        let cur = app.doc().and_then(|d| pg_core::edit::char_style_at(d, t.storage, if t.a < t.b { pg_core::kn_model::textedit::next_boundary_of(&d.storage_text(t.storage), t.a) } else { t.a })).and_then(|id| app.doc().map(|d| pg_core::edit::named_style(d, Some(id)).1)).filter(|n| !n.is_empty()).unwrap_or_else(|| "None".into());
         let mut pick: Option<Option<ObjId>> = None;
         theme::combo("charstyles").selected_text(&cur).width(150.0).show_ui(ui, |ui| {
             if ui.selectable_label(cur == "None", "None").clicked() {

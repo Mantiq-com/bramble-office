@@ -36,15 +36,25 @@ fn u16_len(s: &str) -> usize {
     s.encode_utf16().count()
 }
 
-/// Byte offset in `s` -> UTF-16 index. An offset inside a character (a caller's byte count
-/// off within a multi-byte one, such as ’) counts from that character's start, not a panic:
-/// Letters crashed on one, losing the unsaved document.
+/// Byte offset in `s` -> UTF-16 index. A byte inside a character of several bytes counts
+/// as that character's start (never a panic: one cost a document its unsaved work).
 pub fn byte_to_u16(s: &str, byte: usize) -> usize {
+    s[..floor_boundary(s, byte)].encode_utf16().count()
+}
+
+/// `byte` moved back to the start of the character it falls in (clamped to the text).
+pub fn floor_boundary(s: &str, byte: usize) -> usize {
     let mut b = byte.min(s.len());
     while !s.is_char_boundary(b) {
         b -= 1;
     }
-    s[..b].encode_utf16().count()
+    b
+}
+
+/// The byte just after the character starting at (or holding) `byte`.
+pub fn next_boundary_of(s: &str, byte: usize) -> usize {
+    let b = floor_boundary(s, byte);
+    s[b..].chars().next().map_or(b, |c| b + c.len_utf8())
 }
 
 impl Document {

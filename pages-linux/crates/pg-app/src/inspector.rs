@@ -39,7 +39,7 @@ pub fn inspector(app: &mut App, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match app.insp_tab {
             InspTab::Table => crate::tblinsp::table_panel(app, ui, &d),
             InspTab::Cell => crate::tblinsp::cell_panel(app, ui, &d),
-            InspTab::Text => crate::tblinsp::cell_panel(app, ui, &d),
+            InspTab::Text => crate::tblinsp::cell_text_panel(app, ui, &d),
             _ => {
                 arrange_extra(app, ui, d.id);
                 crate::objinsp::arrange(app, ui, std::slice::from_ref(&d));

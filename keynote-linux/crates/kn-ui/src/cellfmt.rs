@@ -22,6 +22,7 @@ pub fn face_family(ctx: &egui::Context, face: Option<(String, Vec<u8>, u32, bool
     list.extend(defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default());
     defs.families.insert(fam, list);
     ctx.set_fonts(defs);
+    crate::theme::bump_font_gen();
     ctx.request_repaint();
     (FontFamily::Proportional, false)
 }

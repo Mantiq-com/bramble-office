@@ -284,7 +284,55 @@ fn load_fallback_fonts(ctx: &egui::Context) {
     for fam in [egui::FontFamily::Proportional, egui::FontFamily::Name("bold".into())] {
         fonts.families.entry(fam).or_default().push(crate::icons::FAMILY.into());
     }
+    keep_runtime_fonts(&mut fonts);
     ctx.set_fonts(fonts);
+    bump_font_gen();
+}
+
+static FONT_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Counts font rebuilds (set_fonts / add_font): a laid-out galley kept across frames must be
+/// laid out again when this changes, or it draws from the old atlas (scrambled letters).
+pub fn font_gen() -> u64 {
+    FONT_GEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn bump_font_gen() {
+    FONT_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Fonts an app adds while running (icon fonts, matched faces, a document's typefaces), kept so
+/// every rebuild of the font definitions (a look change: light / dark, a colour theme) puts
+/// them back: without that, text in their families draws as tofu, and an app that checks
+/// "already added" never adds them again.
+static RUNTIME_FONTS: std::sync::Mutex<Vec<egui::epaint::text::FontInsert>> = std::sync::Mutex::new(Vec::new());
+
+/// `ctx.add_font`, remembered for the next rebuild of the font definitions. Use this instead of
+/// `ctx.add_font` in the suite's apps.
+pub fn add_font(ctx: &egui::Context, font: egui::epaint::text::FontInsert) {
+    if let Ok(mut list) = RUNTIME_FONTS.lock() {
+        list.retain(|f| f.name != font.name);
+        list.push(font.clone());
+    }
+    ctx.add_font(font);
+    bump_font_gen();
+}
+
+/// Puts the remembered runtime fonts into freshly built definitions, each family's place kept
+/// (first or last in its fallback chain).
+fn keep_runtime_fonts(fonts: &mut egui::FontDefinitions) {
+    let Ok(list) = RUNTIME_FONTS.lock() else { return };
+    for f in list.iter() {
+        fonts.font_data.insert(f.name.clone(), std::sync::Arc::new(f.data.clone()));
+        for fam in &f.families {
+            let chain = fonts.families.entry(fam.family.clone()).or_default();
+            chain.retain(|n| *n != f.name);
+            match fam.priority {
+                egui::epaint::text::FontPriority::Highest => chain.insert(0, f.name.clone()),
+                _ => chain.push(f.name.clone()),
+            }
+        }
+    }
 }
 
 /// Emoji in colour at every weight: the system's colour emoji font right after each family's
