@@ -43,6 +43,8 @@ struct TableUi {
     edit_orig: Option<String>,
     /// The editor's selection last frame: byte range in its text.
     edit_sel: Option<(usize, usize)>,
+    /// The second half of the cell being edited, when its row is split over two pages.
+    edit_cont: Option<Rect>,
     /// The editor was opened by a double-click's press: its release, still to come, isn't a
     /// click outside the editor.
     edit_hold: bool,
@@ -554,7 +556,8 @@ fn view(app: &App, id: ObjId) -> Option<View> {
     let l = app.layout.as_ref()?;
     // a table continued over pages: the part holding the cell being edited or the selection's
     // cursor (else the one last clicked, else the first)
-    let focus = with(|u| u.cell.as_ref().filter(|c| c.0 == id).map(|c| c.1)).or(app.sel.filter(|s| s.table == id).map(|s| s.cursor.0));
+    let editing = with(|u| u.cell.as_ref().filter(|c| c.0 == id).map(|c| c.1));
+    let focus = editing.or(app.sel.filter(|s| s.table == id).map(|s| s.cursor.0));
     let parts: Vec<(usize, &Drawable, &TableData)> = app
         .drawables
         .iter()
@@ -567,8 +570,10 @@ fn view(app: &App, id: ObjId) -> Option<View> {
         .collect();
     // (a row split over two pages is in both parts: the half last clicked, else the first)
     let holds = |t: &TableData, r: u32| t.row_map.is_empty() || t.row_map.contains(&r);
-    let (page, d, t) = focus
-        .and_then(|r| parts.iter().find(|(pg, _, t)| Some(*pg) == app.table_page && holds(t, r)).or_else(|| parts.iter().find(|(_, _, t)| holds(t, r))))
+    // (a split cell being edited: on the half where its text starts, the rest drawn on the next)
+    let (page, d, t) = editing
+        .and_then(|r| parts.iter().find(|(_, _, t)| holds(t, r)))
+        .or_else(|| focus.and_then(|r| parts.iter().find(|(pg, _, t)| Some(*pg) == app.table_page && holds(t, r)).or_else(|| parts.iter().find(|(_, _, t)| holds(t, r)))))
         .or_else(|| parts.iter().find(|(pg, _, _)| Some(*pg) == app.table_page))
         .or(parts.first())
         .copied()?;
@@ -660,6 +665,9 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) -> bool {
     }
     chrome(app, ui, &v, &mut hot);
     if let Some(r) = cell_editor(app, ui, &v) {
+        hot.push(r);
+    }
+    if let Some(r) = with(|u| u.edit_cont) {
         hot.push(r);
     }
     let busy = with(|u| u.tab_drag.is_some() || u.border_drag.is_some() || u.fill_drag.is_some());
@@ -1507,6 +1515,17 @@ fn cell_editor(app: &mut App, ui: &mut egui::Ui, v: &View) -> Option<Rect> {
     let (x, y, w, h) = cell_box(&v.t, lr, c);
     let cell = Rect::from_min_size(v.at(x, y), vec2(w, h) * v.zoom);
     let formula = text.trim_start().starts_with('=');
+    // a row split over two pages: the cell's second half on the next page (the text goes on there)
+    with(|u| u.edit_cont = None);
+    let cont: Option<Rect> = if formula {
+        None
+    } else {
+        other_views(app, id, v.page).into_iter().filter(|ov| ov.page > v.page).find_map(|ov| {
+            let lr2 = ov.local_row(r)?;
+            let (x2, y2, w2, h2) = cell_box(&ov.t, lr2, c);
+            Some(Rect::from_min_size(ov.at(x2, y2), vec2(w2, h2) * ov.zoom))
+        })
+    };
     let style = v.t.cell_styles.get((lr * v.t.cols + c) as usize).cloned().unwrap_or_default();
     let c32 = |k: pg_core::kn_model::Color| Color32::from_rgba_unmultiplied((k.r * 255.0) as u8, (k.g * 255.0) as u8, (k.b * 255.0) as u8, (k.a * 255.0) as u8);
     // the cell's own text look (a rich text cell, as Word cells mostly are: its first run's)
@@ -1544,6 +1563,11 @@ fn cell_editor(app: &mut App, ui: &mut egui::Ui, v: &View) -> Option<Rect> {
     let esc = ui.input(|i| i.key_pressed(Key::Escape));
     let mut accept = false;
     let mut cancel = false;
+    let back = match &style.fill {
+        pg_core::kn_model::Fill::Color(k) if k.a > 0.99 => c32(*k),
+        pg_core::kn_model::Fill::Gradient { stops, .. } if !stops.is_empty() => c32(stops[0].1).to_opaque(),
+        _ => Color32::WHITE,
+    };
     let (rect, area) = if formula {
         let colors = [Color32::from_rgb(0x35, 0x84, 0xe4), Color32::from_rgb(0xff, 0x78, 0x00), Color32::from_rgb(0x91, 0x41, 0xac), Color32::from_rgb(0xe0, 0x1b, 0x24), Color32::from_rgb(0x26, 0xa2, 0x69)];
         for (k, (a, b)) in formula_refs(&text).into_iter().enumerate() {
@@ -1571,16 +1595,12 @@ fn cell_editor(app: &mut App, ui: &mut egui::Ui, v: &View) -> Option<Rect> {
         cancel = ui.interact(no, ui.scope_id().with("formula-cancel"), Sense::click()).clicked();
         (Rect::from_min_max(egui::pos2(fx.max.x + 6.0, bar.center().y - 9.0), egui::pos2(no.min.x - 6.0, bar.center().y + 9.0)), bar)
     } else {
-        // in place, over the cell's own background; it grows down for the lines it needs
-        let back = match &style.fill {
-            pg_core::kn_model::Fill::Color(k) if k.a > 0.99 => c32(*k),
-            pg_core::kn_model::Fill::Gradient { stops, .. } if !stops.is_empty() => c32(stops[0].1).to_opaque(),
-            _ => Color32::WHITE,
-        };
+        // in place, over the cell's own background; it grows down for the lines it needs (a
+        // split cell keeps its half: the rest of its lines go on in the half on the next page)
         let [pl, pt, pr, pb] = style.padding.map(|x| x * v.zoom);
         let text_h = measure(ui, if text.is_empty() { " " } else { &text }, (cell.width() - pl - pr).max(10.0));
         let need = text_h + pt + pb;
-        let area = Rect::from_min_size(cell.min, vec2(cell.width(), cell.height().max(need)));
+        let area = if cont.is_some() { cell } else { Rect::from_min_size(cell.min, vec2(cell.width(), cell.height().max(need))) };
         ui.painter().rect_filled(area, 0.0, back);
         let inner = Rect::from_min_max(area.min + vec2(pl, pt), area.max - vec2(pr, pb));
         let top = match style.valign {
@@ -1621,6 +1641,18 @@ fn cell_editor(app: &mut App, ui: &mut egui::Ui, v: &View) -> Option<Rect> {
         job.halign = halign;
         ui.fonts_mut(|f| f.layout_job(job))
     };
+    // a split cell: the lines that fit this half show here, the rest in the next page's half
+    let cut_y = cont.map(|_| {
+        let g = layouter(ui, &text as &dyn egui::TextBuffer, rect.width());
+        let room = area.max.y - style.padding[3] * v.zoom - rect.min.y;
+        g.rows.iter().find(|row| row.rect().max.y > room + 0.5).map_or(g.rect.height(), |row| row.rect().min.y)
+    });
+    if let Some(cy) = cut_y {
+        child.set_clip_rect(Rect::from_min_max(area.min, egui::pos2(area.max.x, (rect.min.y + cy).min(area.max.y))).intersect(ui.clip_rect()));
+    }
+    // (a press that keeps the editor, such as one in a split cell's second half, is still being
+    // held: losing the focus to it isn't leaving the cell)
+    let held_at_start = with(|u| u.edit_hold);
     let edit = egui::TextEdit::multiline(&mut text)
         .id(edit_id)
         .layouter(&mut layouter)
@@ -1652,6 +1684,59 @@ fn cell_editor(app: &mut App, ui: &mut egui::Ui, v: &View) -> Option<Rect> {
     let rows = out.galley.rows.len().max(1);
     if !formula {
         ui.painter().rect_stroke(area, 0.0, Stroke::new(2.0, theme::ACCENT()), StrokeKind::Outside);
+    }
+    // the second half: the lines past the cut, on the cell's background in the next page's half
+    let mut cont_click = None;
+    if let (Some(cc), Some(cy)) = (cont, cut_y) {
+        let [_, pt2, _, _] = style.padding.map(|x| x * v.zoom);
+        let origin = egui::pos2(out.galley_pos.x + (cc.min.x - cell.min.x), cc.min.y + pt2 - cy);
+        // (text only below the half's top inset: nothing of the first half's lines peeks in)
+        let clip = Rect::from_min_max(egui::pos2(cc.min.x, cc.min.y + pt2), cc.max).intersect(ui.clip_rect());
+        ui.painter().with_clip_rect(cc.intersect(ui.clip_rect())).rect_filled(cc, 0.0, back);
+        let p = ui.painter().with_clip_rect(clip);
+        p.galley(origin, out.galley.clone(), theme::tint(Color32::BLACK));
+        // the selection and caret past the cut
+        if let Some(cr) = out.cursor_range {
+            let [a, b] = cr.sorted_cursors();
+            if a != b {
+                for row in out.galley.rows.iter().filter(|row| row.rect().min.y >= cy - 0.5) {
+                    let ra = out.galley.pos_from_cursor(a);
+                    let rb = out.galley.pos_from_cursor(b);
+                    let rr = row.rect();
+                    if rb.max.y <= rr.min.y + 0.5 || ra.min.y >= rr.max.y - 0.5 {
+                        continue;
+                    }
+                    let x0 = if ra.min.y >= rr.min.y - 0.5 { ra.min.x } else { rr.min.x };
+                    let x1 = if rb.max.y <= rr.max.y + 0.5 { rb.min.x } else { rr.max.x };
+                    p.rect_filled(Rect::from_min_max(egui::pos2(x0, rr.min.y), egui::pos2(x1, rr.max.y)).translate(origin.to_vec2()), 0.0, theme::ACCENT().gamma_multiply(0.3));
+                }
+            }
+            if resp.has_focus() {
+                let cr_rect = out.galley.pos_from_cursor(cr.primary);
+                if cr_rect.min.y >= cy - 0.5 {
+                    let c0 = origin + cr_rect.min.to_vec2();
+                    p.line_segment([c0, c0 + vec2(0.0, cr_rect.height())], Stroke::new(2.0, theme::ACCENT()));
+                }
+            }
+        }
+        ui.painter().rect_stroke(cc, 0.0, Stroke::new(2.0, theme::ACCENT()), StrokeKind::Outside);
+        with(|u| u.edit_cont = Some(cc));
+        // a press in the second half: the caret there
+        if let Some(q) = ui.input(|i| i.pointer.press_origin()).filter(|q| cc.contains(*q) && ui.input(|i| i.pointer.primary_pressed())) {
+            cont_click = Some(out.galley.cursor_from_pos(q - origin));
+        }
+    }
+    if let Some(cur) = cont_click {
+        let mut st = egui::text_edit::TextEditState::load(ui.ctx(), edit_id).unwrap_or_default();
+        st.cursor.set_char_range(Some(egui::text::CCursorRange::one(cur)));
+        st.store(ui.ctx(), edit_id);
+        resp.request_focus();
+        // (the press was outside the editor's own field: keep the focus until it's released)
+        with(|u| {
+            u.cell = Some((id, r, c, text, false));
+            u.edit_hold = true;
+        });
+        return Some(area);
     }
     if first {
         with(|u| {
@@ -1700,8 +1785,10 @@ fn cell_editor(app: &mut App, ui: &mut egui::Ui, v: &View) -> Option<Rect> {
         return Some(area);
     }
     // (not typing, and a press on the page outside the cell: done)
-    let pressed_elsewhere = !resp.has_focus() && ui.input(|i| i.pointer.primary_pressed()) && pointer.is_some_and(|p| ui.clip_rect().contains(p) && !area.contains(p));
-    if resp.lost_focus() || enter || tab || back_tab || accept || pressed_elsewhere {
+    let in_cont = |p: Pos2| cont.is_some_and(|cc| cc.contains(p));
+    let pressed_elsewhere = !resp.has_focus() && ui.input(|i| i.pointer.primary_pressed()) && pointer.is_some_and(|p| ui.clip_rect().contains(p) && !area.contains(p) && !in_cont(p));
+    let held = held_at_start || with(|u| u.edit_hold);
+    if (resp.lost_focus() && !held) || enter || tab || back_tab || accept || pressed_elsewhere {
         with(|u| u.cell = Some((id, r, c, text, false)));
         commit(app);
         app.sel = Some(Sel::cell(id, r, c));
