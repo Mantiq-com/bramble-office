@@ -11,6 +11,7 @@ pub mod web;
 pub mod capsule;
 pub mod recovery;
 pub mod cellfmt;
+pub mod celltext;
 pub mod chartdata;
 pub mod chartpicker;
 pub mod chartpanes;

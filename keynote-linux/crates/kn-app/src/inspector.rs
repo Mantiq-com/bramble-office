@@ -3819,9 +3819,7 @@ pub(crate) fn direction_options(effect: &str) -> Option<(Vec<(u32, String)>, u32
 /// typeface, size, B I U S, text colour, alignment, vertical alignment, wrap, indent, spacing)
 /// and Layout (text inset, indents), for the selected cells (all of them when none are).
 fn cell_text_panel(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
-    use kn_model::format::TextProp;
     use kn_model::tablecells::CellAlign;
-    use kn_model::{Align, VAlign};
     let DrawableKind::Table(t) = &d.kind else { return };
     let id = d.id;
     let block = match crate::tableops::range(app).filter(|r| r.0 == id) {
@@ -3845,217 +3843,17 @@ fn cell_text_panel(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
         .filter_map(|(r, c)| t.rich.get((r * t.cols + c) as usize).and_then(|b| b.as_ref()).map(|b| b.storage))
         .map(|sid| (sid, app.doc.as_ref().map(|doc| doc.storage_text(sid).len()).unwrap_or(0)))
         .collect();
-    let para = st.para.clone();
-    let mut props: Vec<(&'static str, TextProp)> = Vec::new();
-    let mut align: Option<CellAlign> = None;
-    let mut valign: Option<VAlign> = None;
-    let mut wrap: Option<bool> = None;
-    let mut pad: Option<[f32; 4]> = None;
-
-    // Style | Layout
-    let key = ui.scope_id().with("cell-text-subtab");
-    let mut sub = ui.data(|m| m.get_temp::<usize>(key)).unwrap_or(0);
-    ui.add_space(4.0);
-    seg_small(ui, &["Style", "Layout"], &mut sub);
-    ui.data_mut(|m| m.insert_temp(key, sub));
-    let pt_row = |ui: &mut egui::Ui, label: &str, v: f32, range: std::ops::RangeInclusive<f64>| -> Option<f32> {
-        let mut out = None;
-        ui.horizontal(|ui| {
-            ui.label(label);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let mut x = f64::from(v);
-                if theme::stepper(ui, &mut x, 1.0, range, " pt", 0) {
-                    out = Some(x.round() as f32);
-                }
-            });
-        });
-        out
-    };
-    if sub == 1 {
-        section(ui, "Text Inset");
-        if let Some(v) = pt_row(ui, "All Sides", st.padding[0], 0.0..=200.0) {
-            pad = Some([v; 4]);
-        }
-        section(ui, "Indents");
-        if let Some(v) = pt_row(ui, "First", para.first_line_indent, -500.0..=500.0) {
-            props.push(("First Line Indent", TextProp::FirstIndent(v)));
-        }
-        if let Some(v) = pt_row(ui, "Left", para.left_indent, 0.0..=500.0) {
-            props.push(("Left Indent", TextProp::LeftIndent(v)));
-        }
-        if let Some(v) = pt_row(ui, "Right", para.right_indent, 0.0..=500.0) {
-            props.push(("Right Indent", TextProp::RightIndent(v)));
-        }
-    } else {
-        section(ui, "Font");
-        let family = kn_render::fonts::parse_ps_name(&run.font_name).0;
-        if app.font_names.is_none() {
-            app.font_names = Some(crate::editing::font_names(app));
-        }
-        let fonts = app.font_names.clone().unwrap_or_default();
-        if let Some(f) = theme::font_combo(ui, "cell-font", &family, &fonts, ui.available_width()) {
-            let ps = app.renderer.fonts.ps_name_for_family(&f).unwrap_or_else(|| f.replace(' ', ""));
-            props.push(("Font", TextProp::Font(ps)));
-        }
-        ui.horizontal(|ui| {
-            let typeface = match (run.bold, run.italic) {
-                (true, true) => "Bold Italic",
-                (true, false) => "Bold",
-                (false, true) => "Italic",
-                _ => "Regular",
-            };
-            theme::combo("cell-typeface").selected_text(typeface).width(ui.available_width() - 100.0).show_ui(ui, |ui| {
-                for (n, bo, it) in [("Regular", false, false), ("Italic", false, true), ("Bold", true, false), ("Bold Italic", true, true)] {
-                    if ui.selectable_label(n == typeface, n).clicked() && n != typeface {
-                        if bo != run.bold {
-                            props.push(("Bold", TextProp::Bold(bo)));
-                        }
-                        if it != run.italic {
-                            props.push(("Italic", TextProp::Italic(it)));
-                        }
-                    }
-                }
-            });
-            let mut size = f64::from(run.size);
-            if theme::stepper(ui, &mut size, 1.0, 1.0..=1000.0, " pt", 0) {
-                props.push(("Font Size", TextProp::Size(size.round() as f32)));
-            }
-        });
-        // B I U S (several can be on at once)
-        let states = [run.bold, run.italic, run.underline, run.strike];
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::hover());
-        let p = ui.painter().clone();
-        p.rect_filled(rect, 7.0, kn_ui::usertheme::color("control-bg", theme::gray(0x33)));
-        let cw = rect.width() / 4.0;
-        for (i, (lab, on)) in ["B", "I", "U", "S"].iter().zip(states).enumerate() {
-            let r = egui::Rect::from_min_size(egui::pos2(rect.min.x + cw * i as f32, rect.min.y), egui::vec2(cw, rect.height()));
-            let resp = ui.interact(r, ui.scope_id().with(("cell-bius", i)), egui::Sense::click());
-            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, ["Bold", "Italic", "Underline", "Strikethrough"][i]));
-            if on {
-                p.rect_filled(r.shrink(1.0), 6.0, theme::ACCENT());
-            } else if resp.hovered() {
-                p.rect_filled(r.shrink(2.0), 5.0, kn_ui::usertheme::color("control-hover-bg", theme::gray(0x40)));
-            }
-            let ink = if on { kn_ui::usertheme::color("text", Color32::WHITE) } else { kn_ui::usertheme::color("text", theme::gray(0xee)) };
-            let font = if i == 0 { egui::FontId::new(15.0, egui::FontFamily::Name("bold".into())) } else { egui::FontId::proportional(15.0) };
-            let g = p.layout_no_wrap((*lab).to_string(), font, ink);
-            let pos = r.center() - g.size() / 2.0;
-            p.galley(pos, g.clone(), ink);
-            if i == 2 {
-                p.line_segment([egui::pos2(pos.x, pos.y + g.size().y - 2.0), egui::pos2(pos.x + g.size().x, pos.y + g.size().y - 2.0)], egui::Stroke::new(1.2, ink));
-            }
-            if i == 3 {
-                p.line_segment([egui::pos2(pos.x - 1.0, r.center().y), egui::pos2(pos.x + g.size().x + 1.0, r.center().y)], egui::Stroke::new(1.2, ink));
-            }
-            if resp.clicked() {
-                props.push(match i {
-                    0 => ("Bold", TextProp::Bold(!on)),
-                    1 => ("Italic", TextProp::Italic(!on)),
-                    2 => ("Underline", TextProp::Underline(!on)),
-                    _ => ("Strikethrough", TextProp::Strike(!on)),
-                });
-            }
-        }
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.label("Text Color");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(c) = color_button(ui, run.color) {
-                    props.push(("Text Color", TextProp::Color(c)));
-                }
-            });
-        });
-
-        section(ui, "Alignment");
-        // left, centre, right, justify, Auto-Align
-        let hcur = match st.align {
-            Align::Left => 0,
-            Align::Center => 1,
-            Align::Right => 2,
-            Align::Justify => 3,
-            Align::Natural => 4,
-        };
-        if let Some(i) = icon_segments(ui, "cell-align", 5, Some(hcur), |pt, r, i, col| {
-            let s = egui::Stroke::new(1.5, col);
-            let c = r.center();
-            if i == 4 {
-                // Auto-Align: "A" over a line
-                let g = pt.layout_no_wrap("A".into(), egui::FontId::proportional(13.0), col);
-                pt.galley(c - g.size() / 2.0 - egui::vec2(0.0, 2.0), g, col);
-                pt.line_segment([egui::pos2(c.x - 7.0, c.y + 6.0), egui::pos2(c.x + 7.0, c.y + 6.0)], s);
-                return;
-            }
-            for (k, len) in [(0, 16.0), (1, 10.0), (2, 16.0), (3, 10.0)] {
-                let y = c.y - 6.0 + k as f32 * 4.0;
-                let len = if i == 3 { 16.0 } else { len };
-                let (x0, x1) = match i {
-                    0 => (c.x - 8.0, c.x - 8.0 + len),
-                    1 => (c.x - len / 2.0, c.x + len / 2.0),
-                    2 => (c.x + 8.0 - len, c.x + 8.0),
-                    _ => (c.x - 8.0, c.x + 8.0),
-                };
-                pt.line_segment([egui::pos2(x0, y), egui::pos2(x1, y)], s);
-            }
-        }) {
-            if i != hcur {
-                align = Some([CellAlign::Left, CellAlign::Center, CellAlign::Right, CellAlign::Justify, CellAlign::Auto][i]);
-            }
-        }
-        ui.add_space(6.0);
-        let vcur = match st.valign {
-            VAlign::Top => 0,
-            VAlign::Middle => 1,
-            VAlign::Bottom => 2,
-        };
-        if let Some(i) = icon_segments(ui, "cell-valign", 3, Some(vcur), kn_ui::icons::valign) {
-            if i != vcur {
-                valign = Some([VAlign::Top, VAlign::Middle, VAlign::Bottom][i]);
-            }
-        }
-        ui.add_space(6.0);
-        let mut w = st.wrap;
-        if theme::checkbox(ui, &mut w, "Wrap text in cell").changed() {
-            wrap = Some(w);
-        }
-        // indent: decrease / increase (a tab stop's worth each)
-        ui.add_space(6.0);
-        if let Some(i) = icon_segments(ui, "cell-indent", 2, None, |pt, r, i, col| {
-            let s = egui::Stroke::new(1.3, col);
-            let c = r.center();
-            for k in 0..3 {
-                let y = c.y - 4.0 + k as f32 * 4.0;
-                pt.line_segment([egui::pos2(c.x - 3.0, y), egui::pos2(c.x + 8.0, y)], s);
-            }
-            let ax = c.x - 7.0;
-            let dir = if i == 0 { -1.0 } else { 1.0 };
-            pt.line(vec![egui::pos2(ax - 2.0 * dir, c.y - 3.0), egui::pos2(ax + 2.0 * dir, c.y), egui::pos2(ax - 2.0 * dir, c.y + 3.0)], s);
-        }) {
-            let v = if i == 0 { (para.left_indent - 36.0).max(0.0) } else { para.left_indent + 36.0 };
-            props.push((if i == 0 { "Decrease Indent" } else { "Increase Indent" }, TextProp::LeftIndent(v)));
-        }
-        // Spacing: lines, before and after paragraphs
-        if theme::disclosure(ui, "cell-spacing", "Spacing", None) {
-            let amount = match para.line_spacing {
-                kn_model::LineSpacing::Relative(a) => a,
-                _ => 1.0,
-            };
-            ui.horizontal(|ui| {
-                ui.label("Lines");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let mut v = f64::from(amount);
-                    if theme::stepper(ui, &mut v, 0.1, 0.5..=10.0, "", 1) {
-                        props.push(("Line Spacing", TextProp::LineSpacing(v as f32)));
-                    }
-                });
-            });
-            if let Some(v) = pt_row(ui, "Before Paragraph", para.space_before, 0.0..=500.0) {
-                props.push(("Space Before", TextProp::SpaceBefore(v)));
-            }
-            if let Some(v) = pt_row(ui, "After Paragraph", para.space_after, 0.0..=500.0) {
-                props.push(("Space After", TextProp::SpaceAfter(v)));
-            }
-        }
+    // the suite's cell Text panel (kn_ui::celltext), the same in Letters and Values
+    let family = kn_render::fonts::parse_ps_name(&run.font_name).0;
+    if app.font_names.is_none() {
+        app.font_names = Some(crate::editing::font_names(app));
     }
+    let fonts = app.font_names.clone().unwrap_or_default();
+    let ch = {
+        let r = &app.renderer;
+        kn_ui::celltext::panel(ui, &st, &run, &family, &fonts, |f| r.fonts.ps_name_for_family(f).unwrap_or_else(|| f.replace(' ', "")))
+    };
+    let (props, align, valign, wrap, pad) = (ch.props, ch.align, ch.valign, ch.wrap, ch.pad);
 
     // apply: one undo step, named for what changed
     let name = props.first().map(|p| p.0).or(align.map(|_| "Alignment")).or(valign.map(|_| "Alignment")).or(wrap.map(|_| "Wrap Text")).or(pad.map(|_| "Text Inset"));
