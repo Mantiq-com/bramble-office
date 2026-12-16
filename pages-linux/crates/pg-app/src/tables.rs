@@ -180,8 +180,19 @@ fn table_rows(app: &App, t: ObjId) -> u32 {
         .unwrap_or(0)
 }
 
-/// The text of the table's cell (r, c), whichever page shows it.
+/// The whole text of the table's cell (r, c): a row split over two pages shows only part of
+/// its cells' text on each, so this reads the document, not a page's part.
 fn table_cell_text(app: &App, t: ObjId, r: u32, c: u32) -> String {
+    if let (Some(st), Some(d)) = (rich_storage(app, t, r, c), app.doc()) {
+        return d.storage_text(st);
+    }
+    if let Some(d) = app.doc() {
+        if let Some(whole) = pg_core::kn_model::scene::drawable(&d.file, t, pg_core::kn_model::text::TextContext { slide_number: 1 }) {
+            if let DrawableKind::Table(td) = &whole.kind {
+                return cell_text(td, r, c);
+            }
+        }
+    }
     part_row(app, t, r).map(|(td, lr)| cell_text(td, lr, c)).unwrap_or_default()
 }
 
@@ -554,8 +565,10 @@ fn view(app: &App, id: ObjId) -> Option<View> {
             _ => None,
         })
         .collect();
+    // (a row split over two pages is in both parts: the half last clicked, else the first)
+    let holds = |t: &TableData, r: u32| t.row_map.is_empty() || t.row_map.contains(&r);
     let (page, d, t) = focus
-        .and_then(|r| parts.iter().find(|(_, _, t)| t.row_map.is_empty() || t.row_map.contains(&r)))
+        .and_then(|r| parts.iter().find(|(pg, _, t)| Some(*pg) == app.table_page && holds(t, r)).or_else(|| parts.iter().find(|(_, _, t)| holds(t, r))))
         .or_else(|| parts.iter().find(|(pg, _, _)| Some(*pg) == app.table_page))
         .or(parts.first())
         .copied()?;
@@ -563,6 +576,20 @@ fn view(app: &App, id: ObjId) -> Option<View> {
         return None;
     }
     Some(View { id, page, origin: app.canvas.page_to_screen(l, page, egui::pos2(d.geom.x, d.geom.y)), zoom: app.canvas.zoom, t: t.clone(), locked: d.locked, rows: t.row_map.clone() })
+}
+
+/// The table's parts on other pages than `page` (a table continued over pages), as views.
+fn other_views(app: &App, id: ObjId, page: usize) -> Vec<View> {
+    let Some(l) = app.layout.as_ref() else { return Vec::new() };
+    app.drawables
+        .iter()
+        .zip(&app.drawable_page)
+        .filter(|(d, pg)| d.id == id && **pg != page && d.geom.angle.rem_euclid(360.0) == 0.0)
+        .filter_map(|(d, pg)| match &d.kind {
+            DrawableKind::Table(t) => Some(View { id, page: *pg, origin: app.canvas.page_to_screen(l, *pg, egui::pos2(d.geom.x, d.geom.y)), zoom: app.canvas.zoom, t: t.clone(), locked: d.locked, rows: t.row_map.clone() }),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The selected table's chrome, cell selection and cell editor (after the pages are drawn,
@@ -614,6 +641,22 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) -> bool {
     if !editing() {
         cell_selection(app, ui, &v, &mut hot);
         borders(app, ui, &v, &mut hot);
+    }
+    // the selected cells' share on the table's other pages (a row split over two pages: both
+    // halves are the one cell, also while it's being edited)
+    {
+        let edited = with(|u| u.cell.as_ref().filter(|c| c.0 == id).map(|c| Sel::cell(id, c.1, c.2)));
+        if let Some(s) = edited.or(app.sel.filter(|s| s.table == id)) {
+            let (r0, c0, r1, c1) = app.with_merges(id, s.block());
+            let blue = theme::ACCENT();
+            for ov in other_views(app, id, v.page) {
+                let r = ov.block(r0, c0, r1, c1);
+                if r.is_positive() {
+                    ui.painter().rect_filled(r, 0.0, blue.gamma_multiply(0.10));
+                    ui.painter().rect_stroke(r, 0.0, Stroke::new(1.5, blue), StrokeKind::Middle);
+                }
+            }
+        }
     }
     chrome(app, ui, &v, &mut hot);
     if let Some(r) = cell_editor(app, ui, &v) {
