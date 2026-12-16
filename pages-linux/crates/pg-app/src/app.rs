@@ -1097,6 +1097,78 @@ impl App {
         parts.iter().find(|(d, _)| pt.y >= d.geom.y - 0.5 && pt.y <= d.geom.y + d.geom.h + 0.5 && pt.x >= d.geom.x - 0.5 && pt.x <= d.geom.x + d.geom.w + 0.5).or(parts.first()).copied()
     }
 
+    /// Table `id` whole: a table continued over pages has a part per page, each with only its
+    /// rows; this puts them back together (the inspector's panels index the table's own rows).
+    pub fn table_whole(&self, id: ObjId) -> Option<Drawable> {
+        use pg_core::kn_model::{DrawableKind, TableData};
+        let parts: Vec<(&Drawable, &TableData)> = self
+            .drawables
+            .iter()
+            .filter(|d| d.id == id)
+            .filter_map(|d| match &d.kind {
+                DrawableKind::Table(t) => Some((d, t)),
+                _ => None,
+            })
+            .collect();
+        let (first, t0) = *parts.first()?;
+        if parts.len() < 2 || t0.row_map.is_empty() {
+            return Some(first.clone());
+        }
+        let cols = t0.cols as usize;
+        let n = parts.iter().filter_map(|(_, t)| t.row_map.iter().max()).max().map_or(t0.rows, |m| m + 1) as usize;
+        let mut w = t0.clone();
+        w.rows = n as u32;
+        w.cells = vec![String::new(); n * cols];
+        w.cell_styles = vec![t0.cell_styles.first().cloned().unwrap_or_default(); n * cols];
+        w.rich = if t0.rich.is_empty() { Vec::new() } else { vec![None; n * cols] };
+        w.row_heights = vec![20.0; n];
+        w.auto_rows = if t0.auto_rows.is_empty() { Vec::new() } else { vec![false; n] };
+        w.v_strokes = vec![None; n * (cols + 1)];
+        w.h_strokes = vec![None; (n + 1) * cols];
+        w.merges.clear();
+        let mut done = vec![false; n];
+        for (_, t) in &parts {
+            for (i, &m) in t.row_map.iter().enumerate() {
+                let m = m as usize;
+                if m >= n || done[m] {
+                    continue;
+                }
+                done[m] = true;
+                fn where_copy<T: Clone>(dst: &mut [T], src: &[T], wdt: usize, at: usize, from: usize) {
+                    if let (Some(d), Some(s)) = (dst.get_mut(at * wdt..(at + 1) * wdt), src.get(from * wdt..(from + 1) * wdt)) {
+                        d.clone_from_slice(s);
+                    }
+                }
+                where_copy(&mut w.cells, &t.cells, cols, m, i);
+                where_copy(&mut w.cell_styles, &t.cell_styles, cols, m, i);
+                if !w.rich.is_empty() {
+                    where_copy(&mut w.rich, &t.rich, cols, m, i);
+                }
+                where_copy(&mut w.v_strokes, &t.v_strokes, cols + 1, m, i);
+                where_copy(&mut w.h_strokes, &t.h_strokes, cols, m, i);
+                where_copy(&mut w.h_strokes, &t.h_strokes, cols, m + 1, i + 1);
+                if let Some(h) = t.row_heights.get(i) {
+                    w.row_heights[m] = *h;
+                }
+                if let (Some(x), Some(a)) = (w.auto_rows.get_mut(m), t.auto_rows.get(i)) {
+                    *x = *a;
+                }
+            }
+            for g in &t.merges {
+                if let Some(&m) = t.row_map.get(g.row as usize) {
+                    if !w.merges.iter().any(|x| x.row == m && x.col == g.col) {
+                        w.merges.push(pg_core::kn_model::CellRange { row: m, ..*g });
+                    }
+                }
+            }
+        }
+        w.footer_rows = parts.last().map_or(0, |(_, t)| t.footer_rows);
+        w.row_map.clear();
+        let mut d = first.clone();
+        d.kind = DrawableKind::Table(w);
+        Some(d)
+    }
+
     pub fn table(&self, id: ObjId) -> Option<(&Drawable, &pg_core::kn_model::TableData)> {
         self.drawables.iter().find(|d| d.id == id).and_then(|d| match &d.kind {
             pg_core::kn_model::DrawableKind::Table(t) => Some((d, t)),

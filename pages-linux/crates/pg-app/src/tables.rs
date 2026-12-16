@@ -878,9 +878,11 @@ fn chrome(app: &mut App, ui: &mut egui::Ui, v: &View, hot: &mut Vec<Rect>) {
     let mut y = 0.0;
     for (rr, rh) in t.row_heights.iter().enumerate() {
         let ri = rr as u32;
+        // (the table's own row: a table continued over pages numbers on from the page before)
+        let mr = v.model_row(ri);
         let r = Rect::from_min_max(egui::pos2(row_bar.min.x, v.at(0.0, y).y), egui::pos2(row_bar.max.x, v.at(0.0, y + rh).y));
         y += rh;
-        let covered = sel.is_some_and(|(r0, _, r1, _)| (r0..=r1).contains(&ri));
+        let covered = sel.is_some_and(|(r0, _, r1, _)| (r0..=r1).contains(&mr));
         let solid = covered && whole_rows;
         row_tabs.push(r);
         let resp = ui.interact(r, ui.scope_id().with(("row-tab", id, ri)), Sense::click_and_drag());
@@ -900,7 +902,7 @@ fn chrome(app: &mut App, ui: &mut egui::Ui, v: &View, hot: &mut Vec<Rect>) {
         if ri > 0 {
             p.hline(r.x_range().shrink(3.0), r.min.y, Stroke::new(1.0, bar_line));
         }
-        theme::centered(&p, r.center(), format!("{}", ri + 1), font.clone(), if solid { Color32::WHITE } else { label });
+        theme::centered(&p, r.center(), format!("{}", mr + 1), font.clone(), if solid { Color32::WHITE } else { label });
         let chev = Rect::from_center_size(egui::pos2(r.max.x + 10.0, r.center().y), vec2(16.0, r.height().min(22.0)));
         let cresp = ui.interact(chev, ui.scope_id().with(("row-chev", id, ri)), Sense::click());
         if resp.hovered() || cresp.hovered() {
@@ -908,9 +910,9 @@ fn chrome(app: &mut App, ui: &mut egui::Ui, v: &View, hot: &mut Vec<Rect>) {
             kn_ui::icons::draw(&p, Rect::from_center_size(chev.center(), vec2(11.0, 11.0)), kn_ui::icons::Icon::ChevronDown, theme::tint(Color32::from_gray(0x60)));
         }
         if resp.secondary_clicked() || cresp.clicked() {
-            menu_req = Some((true, ri, egui::pos2(r.max.x + 2.0, r.min.y)));
+            menu_req = Some((true, mr, egui::pos2(r.max.x + 2.0, r.min.y)));
         } else if resp.clicked() {
-            select = Some((true, ri, ui.input(|i| i.modifiers.shift)));
+            select = Some((true, mr, ui.input(|i| i.modifiers.shift)));
         }
     }
     // the lines between tabs: drag one to resize the row / column before it
