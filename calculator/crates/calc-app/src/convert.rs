@@ -44,6 +44,59 @@ pub fn rows(app: &mut App, ui: &mut Ui, live: bool) {
     let grey = col(ds.expr);
     let swap_p = ((app.now - app.swap_t0) / 0.3).clamp(0.0, 1.0) as f32;
     let mut open = None;
+    if let Some((lines, sizes)) = app.lay.conv_lines {
+        // the Mac's: each number on its own line, its unit button (symbol + ⌃⌄ in a small
+        // rounded square) under it at the right, the divider between with ⇅ at its left
+        let right = top.right() - inset;
+        let unit_f = fonts::font(face, 400, sizes[2]);
+        for (i, segs, sym, c, base, ubase, size) in [
+            (0, app.disp.main.clone(), conv.from.symbol.clone(), col(ds.text), lines[0], lines[1], sizes[0]),
+            (1, vec![calc_core::calc::Seg { t: conv.out.clone(), sup: false }], conv.to.symbol.clone(), grey, lines[2], lines[3], sizes[1]),
+        ] {
+            let box_w = sizes[2] * 1.15;
+            let bx = Rect::from_min_size(pos2(right - box_w, ubase - sizes[2] * 0.95), vec2(box_w, sizes[2] * 1.15));
+            let uw = draw::text_width(&p, &sym, unit_f.clone());
+            let btn = Rect::from_min_max(pos2(bx.left() - 4.0 - uw - 2.0, bx.top() - 2.0), pos2(bx.right() + 2.0, bx.bottom() + 2.0));
+            let mut down = false;
+            if live {
+                let r = ui.interact(btn, Id::unique(("unit_btn", i)), Sense::click());
+                down = r.is_pointer_button_down_on();
+                if r.clicked() {
+                    open = Some(i == 0);
+                }
+            }
+            let uc = fade(grey, if down { 0.5 } else { 1.0 });
+            draw::text(&p, pos2(bx.left() - 4.0, ubase), Align2::RIGHT_BOTTOM, &sym, unit_f.clone(), uc);
+            draw::rrect(&p, bx, 3.0, fade(Color32::from_white_alpha(46), if down { 0.6 } else { 1.0 }), fade(Color32::from_white_alpha(46), if down { 0.6 } else { 1.0 }));
+            draw::icon(&p, "updown", bx.shrink(1.0), Color32::from_gray(225));
+            let l = draw::segs(&p, &segs, size, &main_f);
+            let avail = top.width() - 2.0 * inset;
+            let sz = draw::fit(l.width, size, avail);
+            let l = if sz < size { draw::segs(&p, &segs, sz, &main_f) } else { l };
+            let a = if swap_p < 1.0 { 0.3 + 0.7 * swap_p } else { 1.0 };
+            l.paint_right(&p, right, base + (1.0 - swap_p) * 6.0 * if i == 0 { -1.0 } else { 1.0 }, fade(c, a));
+            if i == 0 && live {
+                let hit = Rect::from_min_max(pos2(top.left(), base - size), pos2(right, base + 4.0));
+                app.display_input(ui, hit);
+            }
+        }
+        let ly = sw.center().y;
+        p.line_segment([pos2(sw.right() + 4.0, ly), pos2(top.right(), ly)], Stroke::new(1.0, col(t.separator)));
+        let mut down = false;
+        if live {
+            let r = ui.interact(sw, Id::unique("swap_btn"), Sense::click());
+            down = r.is_pointer_button_down_on();
+            if r.clicked() {
+                app.s.swap_units();
+                app.swap_t0 = app.now;
+            }
+        }
+        draw::icon(&p, "swap", Rect::from_center_size(sw.center(), sw.size() * 0.62), fade(col(t.accent), if down { 0.5 } else { 1.0 }));
+        if let Some(top) = open {
+            app.open_units(top);
+        }
+        return;
+    }
     for (i, (row, segs, sym, c)) in [
         (top, app.disp.main.clone(), conv.from.symbol.clone(), col(ds.text)),
         (bot, vec![calc_core::calc::Seg { t: conv.out.clone(), sup: false }], conv.to.symbol.clone(), grey),

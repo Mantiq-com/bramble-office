@@ -175,8 +175,56 @@ pub fn glass_shape(p: &Painter, r: Rect, radius: f32, top: Color32, bottom: Colo
     p.add(Shape::rect_stroke(r, radius.min(255.0), Stroke::new(0.5, Color32::from_white_alpha((14.0 * a) as u8)), egui::StrokeKind::Inside));
 }
 
-/// An icon from calc-core, fitted into `r`.
+/// The suite's icon (Bramble Icons, Phosphor regular unless noted) for each of calc-core's
+/// icon names; the drawn ones below stay only for names without one.
+fn bramble(name: &str) -> Option<char> {
+    Some(match name {
+        "delete" => '\u{F0095}',       // ph.BACKSPACE
+        "sidebar" => '\u{F04B7}',      // ph.SIDEBAR_SIMPLE
+        "calculator" => '\u{F0100}',   // ph.CALCULATOR
+        "clock" => '\u{F017D}',        // ph.CLOCK_COUNTER_CLOCKWISE
+        "list" => '\u{F035A}',         // ph.LIST
+        "swap" => '\u{F0078}',         // ph.ARROWS_DOWN_UP
+        "updown" => '\u{F012D}',       // ph.CARET_UP_DOWN
+        "trash" => '\u{F057D}',        // ph.TRASH
+        "copy" => '\u{F01AA}',         // ph.COPY
+        "check" => '\u{F0164}',        // ph.CHECK
+        "basic" => '\u{F0445}',        // ph.PLUS_MINUS
+        "function" => '\u{F0296}',     // ph.FUNCTION
+        "mathnotes" => '\u{F03B8}',    // ph.NOTE_PENCIL
+        "convert" => '\u{F007F}',      // ph.ARROWS_LEFT_RIGHT
+        "paintbrush" => '\u{F03EB}',   // ph.PAINT_BRUSH
+        "search" => '\u{F036A}',       // ph.MAGNIFYING_GLASS
+        "mic" => '\u{F0389}',          // ph.MICROPHONE
+        "back" => '\u{F0127}',         // ph.CARET_LEFT
+        "chevron_right" => '\u{F012C}', // ph.CARET_RIGHT
+        "chevron_down" => '\u{F0126}', // ph.CARET_DOWN
+        "xmark" => '\u{F05E4}',        // ph.X
+        "gear" => '\u{F02A3}',         // ph.GEAR
+        "share" => '\u{F0220}',        // ph.EXPORT
+        "ellipsis" => '\u{F01FD}',     // ph.DOTS_THREE
+        "plus" => '\u{F0447}',         // ph.PLUS
+        "graph" => '\u{F0148}',        // ph.CHART_LINE
+        "compose" => '\u{F03B8}',      // ph.NOTE_PENCIL
+        "circle" => '\u{F0172}',       // ph.CIRCLE
+        "checkcircle" => '\u{F0748}',  // ph_fill.CHECK_CIRCLE
+        "checklist" => '\u{F0353}',    // ph.LIST_CHECKS
+        "paperclip" => '\u{F03F5}',    // ph.PAPERCLIP
+        "markup" => '\u{F0403}',       // ph.PEN_NIB
+        _ => return None,
+    })
+}
+
+/// An icon fitted into `r`: the suite's Bramble Icons glyph, else calc-core's drawn one.
 pub fn icon(p: &Painter, name: &str, r: Rect, c: Color32) {
+    if let Some(ch) = bramble(name) {
+        let size = r.width().min(r.height());
+        let g = p.layout_no_wrap(ch.to_string(), FontId::new(quant(size), egui::FontFamily::Name("bramble-icons".into())), c);
+        let k = size / quant(size);
+        let pos = r.center() - g.size() * k / 2.0;
+        paint_galley(p, pos, g, k, c);
+        return;
+    }
     let Some(ic) = icons::icon(name) else { return };
     let s = r.width().min(r.height()) / 24.0;
     let o = r.center() - vec2(12.0, 12.0) * s;
@@ -417,7 +465,9 @@ pub fn key(p: &Painter, t: &Theme, k: &KeyBox, l: &Look) {
         let op = k.label.len() == 1 && matches!(k.label[0].t.as_str(), "+" | "−" | "×" | "÷" | "=" | "-" | "*" | "/" | "±" | "%");
         if op && !t.family.classic() || matches!(k.kind, "op" | "eq") && k.label.len() == 1 {
             let size = if t.family == Family::Mac1984 { l.font } else if t.family.classic() { l.font * 1.2 } else if k.label[0].t == "%" { l.font * 1.05 } else { l.font * 1.4 };
-            let (g, gk) = galley(p, k.label[0].t.clone(), f(size));
+            // (the Mac draws its × − + = thin and wide)
+            let thin = t.id == "mac26" && k.label[0].t != "%";
+            let (g, gk) = galley(p, k.label[0].t.clone(), if thin { fonts::font(face, 300, size * 1.05) } else { f(size) });
             let pos = r.center() - g.mesh_bounds.center().to_vec2() * gk;
             paint_galley(p, pos, g, gk, txt);
             return;

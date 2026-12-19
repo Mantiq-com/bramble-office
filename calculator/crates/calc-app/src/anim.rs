@@ -164,6 +164,8 @@ pub struct Press {
     springs: HashMap<String, (f32, f32)>,
     /// a long-press already fired for the held key
     pub long_fired: bool,
+    /// the spring: swell while held, stiffness, damping (0: iOS 26's 1.06, 420, 22)
+    pub spring: (f32, f32, f32),
 }
 
 impl Press {
@@ -193,9 +195,10 @@ impl Press {
         let n = ((dt / (1.0 / 240.0)).ceil() as usize).clamp(1, 24);
         let h = dt / n as f32;
         for (id, (x, v)) in self.springs.iter_mut() {
-            let target = if held.as_deref() == Some(id.as_str()) { 1.06 } else { 1.0 };
+            let (swell, k, c) = if self.spring.0 > 0.0 { self.spring } else { (1.06, 420.0, 22.0) };
+            let target = if held.as_deref() == Some(id.as_str()) { swell } else { 1.0 };
             for _ in 0..n {
-                let a = -420.0 * (*x - target) - 22.0 * *v;
+                let a = -k * (*x - target) - c * *v;
                 *v += a * h;
                 *x += *v * h;
             }

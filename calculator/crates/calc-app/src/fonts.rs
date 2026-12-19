@@ -1,6 +1,7 @@
-//! Fonts found on the system at run time (none are bundled): a sans for the "system" look in
-//! several weights (variable fonts give real thin digits), a bold monospace for "chicago", and
-//! egui's own fonts behind them as the fallback.
+//! Fonts: Sfera Display (the suite's matched stand-in for Apple's SF Pro, kn-render's, OFL) built
+//! in for the "system" look in six weights, so the Mac's digits look the same everywhere; else
+//! (CALC_FONT, or a build without it) a sans found on the system; a bold monospace for
+//! "chicago"; egui's own fonts behind them as the fallback.
 
 use egui::epaint::text::{FontTweak, VariationCoords};
 use egui::{FontData, FontDefinitions, FontFamily, FontId};
@@ -29,6 +30,16 @@ const SANS: &[&str] = &[
     "cantarell[",
     "cantarell-regular",
     "dejavusans.ttf",
+];
+
+/// Sfera Display by weight (kn-render's matched fonts, the SF Pro stand-in).
+const SFERA: [(u16, &[u8]); 6] = [
+    (200, include_bytes!("../../../../keynote-linux/crates/kn-render/fonts/matched/sfera/SferaDisplay-Ultralight.ttf")),
+    (300, include_bytes!("../../../../keynote-linux/crates/kn-render/fonts/matched/sfera/SferaDisplay-Light.ttf")),
+    (400, include_bytes!("../../../../keynote-linux/crates/kn-render/fonts/matched/sfera/SferaDisplay-Regular.ttf")),
+    (500, include_bytes!("../../../../keynote-linux/crates/kn-render/fonts/matched/sfera/SferaDisplay-Medium.ttf")),
+    (600, include_bytes!("../../../../keynote-linux/crates/kn-render/fonts/matched/sfera/SferaDisplay-Semibold.ttf")),
+    (700, include_bytes!("../../../../keynote-linux/crates/kn-render/fonts/matched/sfera/SferaDisplay-Bold.ttf")),
 ];
 
 const MONO: &[&str] = &["dejavusansmono-bold.ttf", "liberationmono-bold.ttf", "notosansmono-bold.ttf", "consolab.ttf", "menlo.ttc"];
@@ -117,10 +128,23 @@ pub fn install(ctx: &egui::Context) -> String {
     let fb = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     let mono_fb = defs.families.get(&FontFamily::Monospace).cloned().unwrap_or_default();
     let files = scan();
-    let main = std::env::var("CALC_FONT").ok().map(PathBuf::from).filter(|p| p.is_file()).or_else(|| pick(&files, SANS));
+    let own = std::env::var("CALC_FONT").ok().map(PathBuf::from).filter(|p| p.is_file());
+    let main = own.clone().or_else(|| pick(&files, SANS));
     let mut used = String::from("egui default");
     let main_data = main.as_ref().and_then(|p| blob(p).map(|b| (p.clone(), b)));
-    if let Some((path, bytes)) = &main_data {
+    if own.is_none() {
+        used = "Sfera Display (built in)".into();
+        for (w, bytes) in SFERA {
+            let key = format!("sys{w}");
+            defs.font_data.insert(key.clone(), Arc::new(FontData::from_static(bytes)));
+            let mut fam = vec![key];
+            fam.extend(fb.iter().cloned());
+            defs.families.insert(family(&format!("sys{w}")), fam);
+        }
+        let mut prop = vec!["sys400".to_string()];
+        prop.extend(fb.iter().cloned());
+        defs.families.insert(FontFamily::Proportional, prop);
+    } else if let Some((path, bytes)) = &main_data {
         used = name(path);
         let probe = FontData::from_blob(bytes.clone(), 0);
         let wght = probe.variation_axes().into_iter().find(|a| a.tag.to_string() == "wght");
@@ -165,6 +189,10 @@ pub fn install(ctx: &egui::Context) -> String {
     chicago.extend(mono_fb.iter().cloned());
     chicago.extend(fb.iter().cloned());
     defs.families.insert(family("chicago"), chicago);
+    // the suite's icon font, Bramble Icons (kn-ui's: Phosphor and Tabler, MIT, and Bramble
+    // Office's own), for every icon (draw::icon)
+    defs.font_data.insert("bramble-icons".into(), Arc::new(FontData::from_static(include_bytes!("../../../../keynote-linux/crates/kn-ui/data/icons/BrambleIcons.ttf"))));
+    defs.families.insert(family("bramble-icons"), vec!["bramble-icons".into()]);
     ctx.set_fonts(defs);
     used
 }

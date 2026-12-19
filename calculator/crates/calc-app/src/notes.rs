@@ -25,7 +25,8 @@ pub struct GraphView {
 }
 
 pub fn ui(app: &mut App, ui: &mut Ui, live: bool) {
-    let screen = ui.ctx().content_rect();
+    // (below the title row with the window buttons)
+    let screen = Rect::from_min_max(pos2(app.win.left(), app.win.top() + calc_core::layout::DESK_TITLE - 12.0), app.win.max);
     let th = app.theme();
     let p = ui.painter().clone();
     let side = (screen.width() * 0.045).clamp(12.0, 28.0);
