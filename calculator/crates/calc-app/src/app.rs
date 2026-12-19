@@ -195,6 +195,10 @@ pub struct App {
     last_design: (f32, f32),
     /// the window itself inside the shadow margin
     pub win: Rect,
+    /// a resize by the user: when it happened, the size before it; once it has rested, the
+    /// window takes the calculator's shape for the side that moved (as the Mac's keeps its
+    /// proportions)
+    resize_rest: Option<(f64, egui::Vec2)>,
 }
 
 /// CALC_PROF=1: prints the CPU time of `update` (frames, mean, max) once a second.
@@ -333,6 +337,7 @@ impl App {
             title_press_at: -1.0,
             last_design: (0.0, 0.0),
             win: Rect::NOTHING,
+            resize_rest: None,
         }
     }
 
@@ -674,6 +679,10 @@ impl App {
         let top = m + if notes { DESK_TITLE - 12.0 } else { 0.0 };
         self.s.set_size(size.x, size.y, Insets { top, bottom: m, left: m, right: m });
         let lay = self.s.layout();
+        if resized && self.size != egui::Vec2::ZERO && !notes {
+            let before = self.resize_rest.map(|r| r.1).unwrap_or(self.size);
+            self.resize_rest = Some((self.now, before));
+        }
         self.follow_design(&lay, m);
         let sig = (lay.scientific, lay.landscape, lay.tablet, lay.sidebar.is_some(), lay.conv_top.is_some(), self.s.theme().id, self.s.settings.mode);
         let animate = !resized || sig != self.sig;
@@ -687,6 +696,39 @@ impl App {
         self.lay = lay;
         self.sig = sig;
         self.size = size;
+    }
+
+    /// Once a resize by the user has rested (a quarter second), the window takes the
+    /// calculator's proportions at the scale of the side that moved most, so the keys grow
+    /// and shrink with it instead of leaving empty bands.
+    fn settle_resize(&mut self) {
+        let Some((t, before)) = self.resize_rest else { return };
+        if self.now - t < 0.25 {
+            self.ctx.request_repaint_after(std::time::Duration::from_millis(60));
+            return;
+        }
+        self.resize_rest = None;
+        let maxed = self.ctx.input(|i| i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false));
+        if std::env::var_os("CALC_TRACE").is_some() {
+            eprintln!("trace: rest maxed {maxed} design {:?} hooks {}", self.lay.design, self.hooks.size.is_some());
+        }
+        let design = self.lay.design;
+        if maxed || design.0 <= 0.0 || self.s.settings.mode == Mode::Notes || self.hooks.size.is_some() {
+            return;
+        }
+        let m = chrome::margin();
+        let (w, h) = (self.size.x - 2.0 * m, self.size.y - 2.0 * m);
+        let side = if self.lay.sidebar.is_some() { DESK_SIDEBAR } else { 0.0 };
+        let (dw, dh) = (design.0 - side, design.1 - DESK_TITLE);
+        let moved_w = (self.size.x - before.x).abs() >= (self.size.y - before.y).abs();
+        let k = if moved_w { (w - side) / dw } else { (h - DESK_TITLE) / dh }.clamp(0.5, 4.0);
+        let (tw, th) = (dw * k + side, dh * k + DESK_TITLE);
+        if std::env::var_os("CALC_TRACE").is_some() {
+            eprintln!("trace: settle {w}x{h} -> {tw}x{th} (k {k}, by width {moved_w})");
+        }
+        if (tw - w).abs() > 1.0 || (th - h).abs() > 1.0 {
+            self.ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(tw + 2.0 * m, th + 2.0 * m)));
+        }
     }
 
     /// The window takes the size of the mode it shows, as the Mac's does (Basic 229 × 405,
@@ -755,6 +797,7 @@ impl App {
         self.dirty |= input;
         // (the layout's insets are the margin: it takes the whole drawing area)
         self.relayout(ctx.content_rect().size());
+        self.settle_resize();
         // what this frame's input changes is laid out on the next frame
         self.dirty = input;
         if input {

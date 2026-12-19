@@ -27,6 +27,8 @@ C for all clear, right-click a history row to copy it.
 | `CALC_OPEN=…` | `history`, `history-edit`, `menu`, `units`, `settings`, `notes`, `note` (newest note) |
 | `CALC_SNAP=/path.png` | after the keys and ~1 s of settling, save a screenshot and quit |
 | `CALC_DATA=/dir` | use a scratch data folder |
+| `CALC_MARGIN=1` | keep the window's shadow margin in snapshots (rounded corners, shadow) |
+| `CALC_TRACE=1` | print pointer positions over the window's edges, edge presses and resize settling |
 | `CALC_PROF=1` | print frame CPU times once a second (update, whole frame) and any slow frame |
 
 ```sh

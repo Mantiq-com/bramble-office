@@ -106,6 +106,9 @@ pub fn edges(ctx: &egui::Context, r: Rect) {
         return;
     }
     let Some(p) = ctx.input(|i| i.pointer.hover_pos()) else { return };
+    if std::env::var_os("CALC_TRACE").is_some() && ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
+        eprintln!("trace: pointer {p:?} content {:?}", ctx.content_rect());
+    }
     let m = 6.0;
     if !r.expand(12.0).contains(p) {
         return;
@@ -122,6 +125,9 @@ pub fn edges(ctx: &egui::Context, r: Rect) {
         (_, _, _, true) => Some(D::South),
         _ => None,
     };
+    if std::env::var_os("CALC_TRACE").is_some() && ctx.input(|i| i.pointer.primary_pressed()) {
+        eprintln!("trace: press at {p:?} window {r:?} edge {dir:?}");
+    }
     let Some(dir) = dir else { return };
     ctx.set_cursor_icon(match dir {
         D::North | D::South => egui::CursorIcon::ResizeVertical,
