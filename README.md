@@ -49,6 +49,7 @@ To remove them, run `curl -fsSL https://raw.githubusercontent.com/bramble-apps/b
 | **Windows** 10 and 11 (64-bit): Keydeck, Values, Letters and Bramble Notes | [![Download for Windows](https://img.shields.io/badge/Windows-Download-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Bramble-Office-windows-x86_64.zip) |
 | **macOS**, Apple silicon (M1 and later), macOS 11+ | [![Download for Apple silicon](https://img.shields.io/badge/macOS-Apple_silicon-111111?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Bramble-Office-macos-apple-silicon.zip) |
 | **macOS**, Intel Macs, macOS 10.15+ | [![Download for Intel Macs](https://img.shields.io/badge/macOS-Intel-555555?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Bramble-Office-macos-intel.zip) |
+| **Debian, Ubuntu, Mint** (x86_64): all four apps, updates come with system updates | [![Download .deb](https://img.shields.io/badge/Ubuntu%20%2F%20Debian-.deb-E95420?style=for-the-badge&logo=ubuntu&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/tag/apt) |
 | **Linux** AppImages (x86_64): one file per app, nothing to install | [![Keydeck AppImage](https://img.shields.io/badge/Keydeck-AppImage-c2306a?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Keydeck-x86_64.AppImage) [![Values AppImage](https://img.shields.io/badge/Values-AppImage-8e3a8a?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Values-x86_64.AppImage) [![Letters AppImage](https://img.shields.io/badge/Letters-AppImage-5a7f3c?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Letters-x86_64.AppImage) [![Bramble Notes AppImage](https://img.shields.io/badge/Notes-AppImage-c99a06?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Bramble-Notes-x86_64.AppImage) |
 | **Linux** Flatpak bundles (x86_64): one file per app, sandboxed | [![Keydeck Flatpak](https://img.shields.io/badge/Keydeck-Flatpak-c2306a?style=for-the-badge&logo=flatpak&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Keydeck-x86_64.flatpak) [![Values Flatpak](https://img.shields.io/badge/Values-Flatpak-8e3a8a?style=for-the-badge&logo=flatpak&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Values-x86_64.flatpak) [![Letters Flatpak](https://img.shields.io/badge/Letters-Flatpak-5a7f3c?style=for-the-badge&logo=flatpak&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Letters-x86_64.flatpak) [![Bramble Notes Flatpak](https://img.shields.io/badge/Notes-Flatpak-c99a06?style=for-the-badge&logo=flatpak&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Bramble-Notes-x86_64.flatpak) |
 | **Android** 8+, tablets and phones (64-bit ARM): one app each. *Beta* | [![Keydeck for Android](https://img.shields.io/badge/Keydeck-Android-c2306a?style=for-the-badge&logo=android&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Keydeck-android.apk) [![Values for Android](https://img.shields.io/badge/Values-Android-8e3a8a?style=for-the-badge&logo=android&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Values-android.apk) [![Letters for Android](https://img.shields.io/badge/Letters-Android-5a7f3c?style=for-the-badge&logo=android&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Letters-android.apk) [![Bramble Notes for Android](https://img.shields.io/badge/Notes-Android-c99a06?style=for-the-badge&logo=android&logoColor=white)](https://github.com/bramble-apps/bramble-office/releases/latest/download/Bramble-Notes-android.apk) |
@@ -112,6 +113,17 @@ animated GIF, and saving a recorded slideshow use [ffmpeg](https://ffmpeg.org/do
 Apple silicon builds need macOS 11 Big Sur or later; Intel builds need macOS 10.15 Catalina or later.
 
 ### Linux
+
+**Debian, Ubuntu, Linux Mint** (.deb): download `bramble-office_<version>_amd64.deb` and open it (App Center or
+Software Install), or in a terminal:
+
+```sh
+sudo apt install ./bramble-office_*_amd64.deb
+```
+
+It installs all four apps and sets up the Bramble Office apt repository with its signing key, so new versions
+then arrive with your system updates (Software Updater, `sudo apt upgrade`). `sudo apt purge bramble-office`
+removes the apps and the repository.
 
 **AppImage** (any distribution): download the app, make it executable and run it.
 
