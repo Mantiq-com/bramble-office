@@ -421,6 +421,8 @@ impl Document {
             Value::Num(v) => CellInput::Formula(v, key),
             Value::Text(t) => CellInput::FormulaText(t, key),
             Value::Bool(b) => CellInput::FormulaText(if b { "TRUE" } else { "FALSE" }.into(), key),
+            Value::Date(s) => CellInput::FormulaDate(s, key),
+            Value::Dur(s) => CellInput::FormulaDuration(s, key),
             Value::Cells(_) | Value::Err(_) => CellInput::Formula(0.0, key),
         };
         self.set_cell(h, table, row, col, &input)?;
@@ -718,9 +720,12 @@ impl Document {
                     crate::formula::Value::Num(v) => CellInput::Formula(v, key),
                     crate::formula::Value::Text(t) => CellInput::FormulaText(t, key),
                     crate::formula::Value::Bool(b) => CellInput::FormulaText(if b { "TRUE" } else { "FALSE" }.into(), key),
+                    crate::formula::Value::Date(s) => CellInput::FormulaDate(s, key),
+                    crate::formula::Value::Dur(s) => CellInput::FormulaDuration(s, key),
                     _ => continue,
                 };
                 let same = match (&input, values.get(&(row, col))) {
+                    (CellInput::FormulaDate(v, _), Some(CellValue::Date(c))) | (CellInput::FormulaDuration(v, _), Some(CellValue::Duration(c))) => (c - v).abs() < 1e-6,
                     (CellInput::Formula(v, _) | CellInput::FormulaPercent(v, _), Some(CellValue::Number(c))) => (c - v).abs() <= 1e-9 * v.abs().max(1.0),
                     (CellInput::FormulaText(t, _), Some(CellValue::Text(c))) => c == t,
                     _ => false,
@@ -855,6 +860,46 @@ mod tests {
         assert_eq!(edges(&d, t), edges(&k, kt));
     }
 
+    /// Dates in formulas (issue #31): a typed date read by formulas, a date and a duration as
+    /// results, kept as such through saving and opening again.
+    #[cfg_attr(not(private_testdata), ignore = "needs the private test files")]
+    #[test]
+    fn dates_in_formulas_saved() {
+        use crate::table::CellValue;
+        let mut d = Document::open(refs().join("K-formula-0-before.key")).unwrap();
+        let t = first_table(&d);
+        let mut h = History::default();
+        // 3/9/2027 in A2 (as Numbers keeps a date: seconds since 2001)
+        let due = 9563.0 * 86400.0;
+        d.begin(&mut h, "Dates");
+        d.set_cell(&mut h, t, 1, 0, &CellInput::Date(due)).unwrap();
+        d.set_formula_text(&mut h, t, 1, 2, "=A2+7").unwrap();
+        d.set_formula_text(&mut h, t, 1, 3, "=C2-A2").unwrap();
+        d.set_formula_text(&mut h, t, 2, 2, "=YEAR(A2)").unwrap();
+        d.end(&mut h);
+        let check = |d: &Document| {
+            let v = d.cell_values(t);
+            assert_eq!(v.get(&(1, 2)), Some(&CellValue::Date(due + 7.0 * 86400.0)), "A2+7");
+            assert_eq!(v.get(&(1, 3)), Some(&CellValue::Duration(7.0 * 86400.0)), "C2-A2");
+            assert_eq!(v.get(&(2, 2)).and_then(number), Some(2027.0), "YEAR");
+            assert_eq!(d.formula_text(t, 1, 2).as_deref(), Some("=A2+7"));
+        };
+        check(&d);
+        // a new date in A2: the formulas follow
+        d.begin(&mut h, "Date");
+        d.set_cell(&mut h, t, 1, 0, &CellInput::Date(due + 86400.0)).unwrap();
+        d.end(&mut h);
+        assert_eq!(d.cell_values(t).get(&(1, 2)), Some(&CellValue::Date(due + 8.0 * 86400.0)));
+        d.begin(&mut h, "Date");
+        d.set_cell(&mut h, t, 1, 0, &CellInput::Date(due)).unwrap();
+        d.end(&mut h);
+        let out = std::env::temp_dir().join(format!("kn-dates-{}.key", std::process::id()));
+        d.save_as(&out).unwrap();
+        let back = Document::open(&out).unwrap();
+        let _ = std::fs::remove_file(&out);
+        check(&back);
+    }
+
     /// The Mac's R31 functions: our parse gives Keynote's stored nodes, and the same results.
     #[cfg_attr(not(private_testdata), ignore = "needs the private test files")]
     #[test]
@@ -887,6 +932,7 @@ mod tests {
                     }
                     crate::formula::Value::Text(t) => t,
                     crate::formula::Value::Bool(b) => if b { "TRUE" } else { "FALSE" }.into(),
+                    crate::formula::Value::Date(s) => crate::formula::date_value_text(s),
                     other => format!("{other:?}"),
                 };
                 assert_eq!(&got, want, "{f}");

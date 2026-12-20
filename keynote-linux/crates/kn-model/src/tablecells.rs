@@ -25,6 +25,10 @@ pub enum CellInput {
     FormulaPercent(f64, u32),
     /// A formula cell whose result is text (=B2&" items", IF(…,"yes","no")).
     FormulaText(String, u32),
+    /// A formula cell whose result is a date (=A2+7, DATE(…), TODAY()): seconds since 2001.
+    FormulaDate(f64, u32),
+    /// A formula cell whose result is a duration (=B2−A2 of two dates): seconds.
+    FormulaDuration(f64, u32),
     /// Rich text: the key of its entry in the table's RICH_TEXT_PAYLOAD list (the caller holds
     /// that entry's reference; see [`Document::set_cell_rich`]).
     RichText(u32),
@@ -54,8 +58,11 @@ const TEXT_FORMAT: i64 = 260;
 const NUMBER_FORMAT: i64 = 256;
 const PERCENT_FORMAT: i64 = 258;
 const DATE_FORMAT: i64 = 261;
+const DURATION_FORMAT: i64 = 268;
 /// The date format Numbers gives a typed date (05-value-date: "1/5/26 1:00 PM").
 const DEFAULT_DATE_PATTERN: &str = "M/d/yy h:mm\u{202f}a";
+/// The date format of a formula's date with no time of day (Numbers' short date).
+const DATE_ONLY_PATTERN: &str = "M/d/yy";
 
 /// Keynote's decimal128: 112-bit mantissa (7 u16 LE), then u16 = 12352 + 2*exponent (+0x8000 if negative).
 fn decimal128(v: f64) -> [u8; 16] {
@@ -440,8 +447,9 @@ impl Document {
         });
         let keep_format = match value {
             CellInput::Number(_) => chosen.filter(|c| c.0 <= 2),
-            // (a date keeps a date format: kind 3)
-            CellInput::Date(_) => chosen.filter(|c| c.0 == 3),
+            // (a date keeps a date format: kind 3; a duration a duration format: kind 4)
+            CellInput::Date(_) | CellInput::FormulaDate(..) => chosen.filter(|c| c.0 == 3),
+            CellInput::FormulaDuration(..) => chosen.filter(|c| c.0 == 4),
             CellInput::Empty => chosen,
             _ => None,
         };
@@ -590,6 +598,54 @@ impl Document {
                     }
                 }
             }
+            CellInput::FormulaDate(secs, key) | CellInput::FormulaDuration(secs, key) => {
+                // the typed value's record (date: type 5, field 0x4; duration: type 7, field 0x2)
+                // with the formula (0x200) and a date or duration format, kept if the cell had one
+                let is_date = matches!(value, CellInput::FormulaDate(..));
+                let v = if is_date { crate::table::CellValue::Date(*secs) } else { crate::table::CellValue::Duration(*secs) };
+                let base = crate::tablefmt::typed_value_record(&v).ok_or(err("date record"))?;
+                match keep_format {
+                    Some((kind, bit, fkey, marker)) => {
+                        let mut r = base;
+                        r[6..8].copy_from_slice(&marker.to_le_bytes());
+                        record_with(&r, &[(0x200, *key), (0x1000, kind), (bit, fkey)], &[])
+                    }
+                    None => {
+                        let fl = self.file.obj_mut(formats).ok_or(err("format table"))?;
+                        // (a date with no time of day shows as one: "3/16/27")
+                        let pattern = if secs.rem_euclid(86400.0) == 0.0 { DATE_ONLY_PATTERN } else { DEFAULT_DATE_PATTERN };
+                        let fid = if is_date {
+                            list_add(
+                                fl,
+                                |e| e.msg("format").is_some_and(|f| f.u32("format_type") == Some(DATE_FORMAT as u32) && f.str("date_time_format") == Some(pattern)),
+                                |e| {
+                                    let mut f = Msg::new("TSK.FormatStructArchive");
+                                    f.set_u64("format_type", DATE_FORMAT as u64);
+                                    f.set_str("date_time_format", pattern);
+                                    e.push_msg("format", f);
+                                },
+                            )
+                        } else {
+                            // (Numbers' automatic duration format: "5d", "1d 3h")
+                            list_add(
+                                fl,
+                                |e| e.msg("format").is_some_and(|f| f.u32("format_type") == Some(DURATION_FORMAT as u32) && f.bool("use_automatic_duration_units") == Some(true)),
+                                |e| {
+                                    let mut f = Msg::new("TSK.FormatStructArchive");
+                                    f.set_u64("format_type", DURATION_FORMAT as u64);
+                                    f.set_u64("duration_style", 1);
+                                    f.set_u64("duration_unit_largest", 1);
+                                    f.set_u64("duration_unit_smallest", 32);
+                                    f.set_bool("use_automatic_duration_units", true);
+                                    e.push_msg("format", f);
+                                },
+                            )
+                        };
+                        let (kind, bit) = if is_date { (3, 0x8000) } else { (4, 0x10000) };
+                        record_with(&base, &[(0x200, *key), (0x1000, kind), (bit, fid)], &[])
+                    }
+                }
+            }
             CellInput::Number(v) => {
                 let fl = self.file.obj_mut(formats).ok_or(err("format table"))?;
                 let fid = list_add(fl, |e| format_is(e, NUMBER_FORMAT), |e| {
@@ -615,9 +671,10 @@ impl Document {
         // a highlighted cell keeps its rules (and which one now applies); emptied, it lets go
         let old_cond = old.as_ref().and_then(|(_, r)| record_conditional(r));
         let rec = match (rec, old_cond, value) {
-            (Some(r), Some(key), CellInput::Empty | CellInput::Text(_) | CellInput::Number(_) | CellInput::Date(_) | CellInput::Formula(..) | CellInput::FormulaPercent(..) | CellInput::FormulaText(..)) => {
+            (Some(r), Some(key), CellInput::Empty | CellInput::Text(_) | CellInput::Number(_) | CellInput::Date(_) | CellInput::Formula(..) | CellInput::FormulaPercent(..) | CellInput::FormulaText(..) | CellInput::FormulaDate(..) | CellInput::FormulaDuration(..)) => {
                 let v = match value {
-                    CellInput::Date(x) => crate::table::CellValue::Date(*x),
+                    CellInput::Date(x) | CellInput::FormulaDate(x, _) => crate::table::CellValue::Date(*x),
+                    CellInput::FormulaDuration(x, _) => crate::table::CellValue::Duration(*x),
                     CellInput::Text(t) | CellInput::FormulaText(t, _) => crate::table::CellValue::Text(t.clone()),
                     CellInput::Number(x) | CellInput::Formula(x, _) | CellInput::FormulaPercent(x, _) => crate::table::CellValue::Number(*x),
                     _ => crate::table::CellValue::Empty,
@@ -706,7 +763,7 @@ impl Document {
         // a formula replaced by something else: drop it and its calculation-engine records
         if let Some(fk) = old_formula {
             let kept = match value {
-                CellInput::Formula(_, k) | CellInput::FormulaPercent(_, k) | CellInput::FormulaText(_, k) => *k == fk,
+                CellInput::Formula(_, k) | CellInput::FormulaPercent(_, k) | CellInput::FormulaText(_, k) | CellInput::FormulaDate(_, k) | CellInput::FormulaDuration(_, k) => *k == fk,
                 CellInput::Raw(r) => record_formula(r) == Some(fk),
                 _ => false,
             };
@@ -718,7 +775,7 @@ impl Document {
             }
         }
         // results of formulas that read this cell
-        if !matches!(value, CellInput::Formula(..) | CellInput::FormulaPercent(..) | CellInput::FormulaText(..) | CellInput::Raw(_)) {
+        if !matches!(value, CellInput::Formula(..) | CellInput::FormulaPercent(..) | CellInput::FormulaText(..) | CellInput::FormulaDate(..) | CellInput::FormulaDuration(..) | CellInput::Raw(_)) {
             self.recalc_formulas(h, table);
         }
         Ok(())

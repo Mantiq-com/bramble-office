@@ -759,15 +759,198 @@ pub enum Value {
     /// A cell or range (for functions that read ranges), as absolute cells.
     Cells(Vec<(u32, u32)>),
     Err(String),
+    /// A date and time: seconds since 2001-01-01 00:00 (as a date cell holds it).
+    Date(f64),
+    /// A duration in seconds (a date minus a date, a duration cell).
+    Dur(f64),
 }
 
 fn cell_value(values: &HashMap<(u32, u32), CellValue>, rc: (u32, u32)) -> Value {
     match values.get(&rc) {
-        Some(CellValue::Number(x) | CellValue::Duration(x)) => Value::Num(*x),
+        Some(CellValue::Number(x)) => Value::Num(*x),
+        Some(CellValue::Date(x)) => Value::Date(*x),
+        Some(CellValue::Duration(x)) => Value::Dur(*x),
         Some(CellValue::Text(t)) => Value::Text(t.clone()),
         Some(CellValue::Bool(b)) => Value::Bool(*b),
         _ => Value::Num(0.0),
     }
+}
+
+/// A one-cell reference as the value it holds; anything else as it is.
+fn scalar(v: Value, values: &HashMap<(u32, u32), CellValue>) -> Value {
+    match v {
+        Value::Cells(c) if c.len() == 1 => cell_value(values, c[0]),
+        v => v,
+    }
+}
+
+// ------------------------------------------------------------------------- dates
+
+const DAY: f64 = 86400.0;
+/// 2001-01-01 (where a date cell's seconds count from) in days since 1970.
+const DAYS_TO_2001: i64 = 11323;
+
+fn date_from_days(days_1970: i64) -> f64 {
+    (days_1970 - DAYS_TO_2001) as f64 * DAY
+}
+
+/// A date's day (days since 1970) and the seconds into it.
+fn split_date(secs: f64) -> (i64, f64) {
+    let d = (secs / DAY).floor();
+    (d as i64 + DAYS_TO_2001, secs - d * DAY)
+}
+
+fn ymd(secs: f64) -> (i64, i64, i64) {
+    civil_from_days(split_date(secs).0)
+}
+
+/// Days since 1970 of year y, month m (past 12 or under 1: into the next or last years) and day d
+/// (past the month's end: into the next months), as DATE takes them.
+fn days_from_parts(y: i64, m: i64, d: i64) -> i64 {
+    let (y, m) = (y + (m - 1).div_euclid(12), (m - 1).rem_euclid(12) + 1);
+    days_from_civil(y, m, 1) + d - 1
+}
+
+fn days_in_month(y: i64, m: i64) -> i64 {
+    days_from_parts(y, m + 1, 1) - days_from_parts(y, m, 1)
+}
+
+/// The same day `months` later (or earlier), the month's last day when it has no such day.
+fn add_months(secs: f64, months: i64) -> f64 {
+    let (day, time) = split_date(secs);
+    let (y, m, d) = civil_from_days(day);
+    let (y2, m2) = (y + (m - 1 + months).div_euclid(12), (m - 1 + months).rem_euclid(12) + 1);
+    date_from_days(days_from_civil(y2, m2, d.min(days_in_month(y2, m2)))) + time
+}
+
+/// The computer's offset from UTC in seconds, asked once: TODAY and NOW give the local date.
+fn local_offset() -> i64 {
+    static OFF: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *OFF.get_or_init(|| {
+        #[cfg(target_arch = "wasm32")]
+        return 0;
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let out = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-Command", "[int][TimeZoneInfo]::Local.GetUtcOffset([DateTime]::Now).TotalMinutes"])
+                .creation_flags(0x0800_0000)
+                .output();
+            return out.ok().and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<i64>().ok()).map_or(0, |m| m * 60);
+        }
+        #[cfg(not(any(windows, target_arch = "wasm32")))]
+        {
+            // "+0100", "-0500"
+            let out = std::process::Command::new("date").arg("+%z").output();
+            let z = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+            let (sign, rest) = match z.as_bytes().first() {
+                Some(b'-') => (-1, &z[1..]),
+                Some(b'+') => (1, &z[1..]),
+                _ => return 0,
+            };
+            let (h, m) = (rest.get(0..2).and_then(|x| x.parse::<i64>().ok()), rest.get(2..4).and_then(|x| x.parse::<i64>().ok()));
+            match (h, m) {
+                (Some(h), Some(m)) => sign * (h * 3600 + m * 60),
+                _ => 0,
+            }
+        }
+    })
+}
+
+/// Now, local time, as a date's seconds.
+fn now_secs() -> f64 {
+    let unix = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    unix + local_offset() as f64 - DAYS_TO_2001 as f64 * DAY
+}
+
+const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/// A date written out ("3/9/27", "3/9/2027", "2027-03-09", "March 9, 2027", "9 March 2027",
+/// "Mar 9 2027", any of them followed by a time such as "7:30 PM" or "19:30"), US order as
+/// Numbers reads it: seconds since 2001.
+pub fn parse_date(s: &str) -> Option<f64> {
+    let s = s.trim().to_lowercase();
+    if s.is_empty() {
+        return None;
+    }
+    // the time, if any: the part from the first word with a ':' (and an AM/PM after it)
+    let words: Vec<&str> = s.split_whitespace().collect();
+    let tpos = words.iter().position(|w| w.contains(':') && w.chars().next().is_some_and(|c| c.is_ascii_digit()));
+    let (date_words, time) = match tpos {
+        Some(i) => {
+            let tw = &words[i..];
+            let (hms, ampm) = (tw[0], tw.get(1).copied().or_else(|| ["am", "pm"].iter().find(|x| tw[0].ends_with(*x)).copied()));
+            let hms = hms.trim_end_matches("am").trim_end_matches("pm");
+            let p: Vec<i64> = hms.split(':').map(|x| x.parse().ok()).collect::<Option<_>>()?;
+            let (mut h, mi, se) = (*p.first()?, *p.get(1).unwrap_or(&0), *p.get(2).unwrap_or(&0));
+            match ampm {
+                Some("pm") if h < 12 => h += 12,
+                Some("am") if h == 12 => h = 0,
+                _ => {}
+            }
+            if !(0..24).contains(&h) || !(0..60).contains(&mi) || !(0..60).contains(&se) {
+                return None;
+            }
+            (&words[..i], (h * 3600 + mi * 60 + se) as f64)
+        }
+        None => (&words[..], 0.0),
+    };
+    let d = date_words.join(" ").replace(',', " ");
+    let year = |y: i64| if y < 100 { 2000 + y } else { y };
+    let ok = |y: i64, m: i64, dd: i64| (1..=12).contains(&m) && dd >= 1 && dd <= days_in_month(y, m);
+    let nums: Vec<&str> = d.split(['/', '-', '.']).map(str::trim).collect();
+    let (y, m, dd) = if nums.len() == 3 && nums.iter().all(|x| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit())) {
+        let n: Vec<i64> = nums.iter().map(|x| x.parse().unwrap_or(0)).collect();
+        if nums[0].len() == 4 { (n[0], n[1], n[2]) } else { (year(n[2]), n[0], n[1]) }
+    } else {
+        // month names: "march 9 2027", "9 march 2027", "mar 9"
+        let w: Vec<&str> = d.split_whitespace().collect();
+        let mi = w.iter().position(|x| x.len() >= 3 && MONTHS.iter().any(|mn| x.starts_with(mn)))?;
+        let m = MONTHS.iter().position(|mn| w[mi].starts_with(mn))? as i64 + 1;
+        let others: Vec<i64> = w.iter().enumerate().filter(|(i, _)| *i != mi).map(|(_, x)| x.trim_end_matches(['s', 't', 'n', 'd', 'r', 'h']).parse().ok()).collect::<Option<_>>()?;
+        match others.as_slice() {
+            [dd, y] => (year(*y), m, *dd),
+            _ => return None,
+        }
+    };
+    ok(y, m, dd).then(|| date_from_days(days_from_civil(y, m, dd)) + time)
+}
+
+/// A date a formula is given: a date, or text that reads as one.
+fn date_of(v: &Value, values: &HashMap<(u32, u32), CellValue>) -> Result<f64, String> {
+    match v {
+        Value::Date(s) => Ok(*s),
+        Value::Cells(c) if c.len() == 1 => date_of(&cell_value(values, c[0]), values),
+        Value::Text(t) => parse_date(t).ok_or_else(|| format!("“{t}” isn't a date")),
+        Value::Err(e) => Err(e.clone()),
+        Value::Cells(_) => Err("a range can't be used here".into()),
+        _ => Err("a date is needed here".into()),
+    }
+}
+
+/// A date as text: "3/9/27", with its time when it has one ("3/9/27 7:30 PM").
+pub(crate) fn date_value_text(secs: f64) -> String {
+    let (day, time) = split_date(secs);
+    if time < 0.5 {
+        return date_text(day);
+    }
+    let (h, mi) = ((time / 3600.0) as i64, ((time % 3600.0) / 60.0) as i64);
+    format!("{} {}:{mi:02} {}", date_text(day), if h % 12 == 0 { 12 } else { h % 12 }, if h < 12 { "AM" } else { "PM" })
+}
+
+/// A duration as Numbers shows one by default: "5d", "1d 3h 20m", "45s".
+fn dur_text(secs: f64) -> String {
+    let neg = secs < 0.0;
+    let mut s = secs.abs().round() as i64;
+    let mut parts = Vec::new();
+    for (unit, n) in [("w", 604800), ("d", 86400), ("h", 3600), ("m", 60), ("s", 1)] {
+        if s >= n {
+            parts.push(format!("{}{unit}", s / n));
+            s %= n;
+        }
+    }
+    let t = if parts.is_empty() { "0s".to_string() } else { parts.join(" ") };
+    if neg { format!("-{t}") } else { t }
 }
 
 fn num(v: &Value, values: &HashMap<(u32, u32), CellValue>) -> Result<f64, String> {
@@ -778,6 +961,9 @@ fn num(v: &Value, values: &HashMap<(u32, u32), CellValue>) -> Result<f64, String
         Value::Cells(c) if c.len() == 1 => num(&cell_value(values, c[0]), values),
         Value::Cells(_) => Err("a range can't be used here".into()),
         Value::Err(e) => Err(e.clone()),
+        Value::Date(_) => Err("a date can't be used as a number here (YEAR, DAYS or DATEDIF give numbers from dates)".into()),
+        // (a duration counts in seconds, as a duration cell always has)
+        Value::Dur(x) => Ok(*x),
     }
 }
 
@@ -787,6 +973,8 @@ fn text(v: &Value, values: &HashMap<(u32, u32), CellValue>) -> String {
         Value::Text(t) => t.clone(),
         Value::Bool(b) => if *b { "TRUE" } else { "FALSE" }.into(),
         Value::Cells(c) if c.len() == 1 => text(&cell_value(values, c[0]), values),
+        Value::Date(s) => date_value_text(*s),
+        Value::Dur(s) => dur_text(*s),
         _ => String::new(),
     }
 }
@@ -801,8 +989,20 @@ fn numbers(v: &Value, values: &HashMap<(u32, u32), CellValue>, out: &mut Vec<f64
                 }
             }
         }
-        Value::Num(x) => out.push(*x),
+        Value::Num(x) | Value::Dur(x) => out.push(*x),
         Value::Bool(b) => out.push(if *b { 1.0 } else { 0.0 }),
+        _ => {}
+    }
+}
+
+/// The dates a function argument stands for (ranges: the dates in them).
+fn dates(v: &Value, values: &HashMap<(u32, u32), CellValue>, out: &mut Vec<f64>) {
+    match v {
+        Value::Cells(cells) => out.extend(cells.iter().filter_map(|rc| match values.get(rc) {
+            Some(CellValue::Date(x)) => Some(*x),
+            _ => None,
+        })),
+        Value::Date(x) => out.push(*x),
         _ => {}
     }
 }
@@ -811,6 +1011,17 @@ fn numbers(v: &Value, values: &HashMap<(u32, u32), CellValue>, out: &mut Vec<f64
 fn meets(criteria: &Value, v: &CellValue, values: &HashMap<(u32, u32), CellValue>) -> bool {
     let c = text(criteria, values);
     let (op, rest) = ["<=", ">=", "<>", "=", "<", ">"].iter().find_map(|o| c.strip_prefix(o).map(|r| (*o, r))).unwrap_or(("=", c.as_str()));
+    // (a date against a date written in the criteria: ">"&DATE(2026;1;1), "<=3/1/27")
+    if let (CellValue::Date(x), Some(n)) = (v, parse_date(rest)) {
+        return match op {
+            "<=" => *x <= n,
+            ">=" => *x >= n,
+            "<>" => *x != n,
+            "<" => *x < n,
+            ">" => *x > n,
+            _ => *x == n,
+        };
+    }
     let vn = match v {
         CellValue::Number(x) | CellValue::Duration(x) => Some(*x),
         _ => None,
@@ -907,8 +1118,21 @@ fn call(f: &FnDef, args: Vec<Value>, values: &HashMap<(u32, u32), CellValue>) ->
                 }
                 Value::Num(v.iter().sum::<f64>() / v.len() as f64)
             }
-            "MIN" => Value::Num(all(&args).into_iter().fold(None, |m: Option<f64>, x| Some(m.map_or(x, |m| m.min(x)))).unwrap_or(0.0)),
-            "MAX" => Value::Num(all(&args).into_iter().fold(None, |m: Option<f64>, x| Some(m.map_or(x, |m| m.max(x)))).unwrap_or(0.0)),
+            "MIN" | "MAX" => {
+                let min = f.name == "MIN";
+                let pick = |v: Vec<f64>| v.into_iter().fold(None, |m: Option<f64>, x| Some(m.map_or(x, |m| if min { m.min(x) } else { m.max(x) })));
+                let nums = all(&args);
+                let mut ds = Vec::new();
+                for a in &args {
+                    dates(a, values, &mut ds);
+                }
+                // (of dates: the earliest or latest date)
+                if nums.is_empty() && !ds.is_empty() {
+                    Value::Date(pick(ds).unwrap_or(0.0))
+                } else {
+                    Value::Num(pick(nums).unwrap_or(0.0))
+                }
+            }
             "COUNT" => Value::Num(all(&args).len() as f64),
             "COUNTA" => Value::Num(
                 args.iter()
@@ -1109,32 +1333,94 @@ fn call(f: &FnDef, args: Vec<Value>, values: &HashMap<(u32, u32), CellValue>) ->
                 let r = found.ok_or("VLOOKUP found no match")?;
                 cell_value(values, (r, c0 + col.max(1) - 1))
             }
-            "DATE" => {
-                let d = days_from_civil(n(0)? as i64, n(1)? as i64, n(2)? as i64);
-                Value::Text(date_text(d))
+            "DATE" => Value::Date(date_from_days(days_from_parts(n(0)? as i64, n(1)? as i64, n(2)? as i64))),
+            "TODAY" => Value::Date(split_date(now_secs()).0.pipe(date_from_days)),
+            "NOW" => Value::Date(now_secs()),
+            "DATEVALUE" => Value::Date(split_date(date_of(&one(0), values)?).0.pipe(date_from_days)),
+            "YEAR" | "MONTH" | "DAY" => {
+                let (y, m, d) = ymd(date_of(&one(0), values)?);
+                Value::Num(match f.name {
+                    "YEAR" => y,
+                    "MONTH" => m,
+                    _ => d,
+                } as f64)
             }
-            "TODAY" | "NOW" => {
-                let secs = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-                Value::Text(date_text(secs.div_euclid(86400)))
+            "HOUR" | "MINUTE" | "SECOND" => {
+                let t = split_date(date_of(&one(0), values)?).1.round() as i64;
+                Value::Num(match f.name {
+                    "HOUR" => t / 3600,
+                    "MINUTE" => t % 3600 / 60,
+                    _ => t % 60,
+                } as f64)
             }
-            "YEAR" | "MONTH" | "DAY" => match one(0) {
-                Value::Cells(_) | Value::Num(_) | Value::Bool(_) => return Err("missing value".into()),
-                v => {
-                    // a date typed as text, "1/2/26" or "2026-01-02"
-                    let t = text(&v, values);
-                    let parts: Vec<i64> = t.split(['/', '-']).filter_map(|p| p.trim().parse().ok()).collect();
-                    let (y, m, d) = match parts.as_slice() {
-                        [y, m, d] if *y > 31 => (*y, *m, *d),
-                        [m, d, y] => (if *y < 100 { 2000 + *y } else { *y }, *m, *d),
-                        _ => return Err("missing value".into()),
-                    };
-                    Value::Num(match f.name {
-                        "YEAR" => y,
-                        "MONTH" => m,
-                        _ => d,
-                    } as f64)
+            // day of the week: 1 Sunday … 7 Saturday; type 2: 1 Monday … 7 Sunday; type 3: 0 Monday … 6 Sunday
+            "WEEKDAY" => {
+                let mon0 = (split_date(date_of(&one(0), values)?).0 + 3).rem_euclid(7);
+                let kind = if args.len() > 1 { n(1)? as i64 } else { 1 };
+                Value::Num(match kind {
+                    2 => mon0 + 1,
+                    3 => mon0,
+                    _ => (mon0 + 1) % 7 + 1,
+                } as f64)
+            }
+            // the week of the year, weeks starting Sunday (type 1) or Monday (type 2)
+            "WEEKNUM" => {
+                let day = split_date(date_of(&one(0), values)?).0;
+                let (y, _, _) = civil_from_days(day);
+                let jan1 = days_from_civil(y, 1, 1);
+                let start_monday = args.len() > 1 && n(1)? as i64 == 2;
+                let wd = |d: i64| if start_monday { (d + 3).rem_euclid(7) } else { (d + 4).rem_euclid(7) };
+                Value::Num(((day - jan1 + wd(jan1)) / 7 + 1) as f64)
+            }
+            "DAYS" => Value::Num((split_date(date_of(&one(0), values)?).0 - split_date(date_of(&one(1), values)?).0) as f64),
+            "DATEDIF" => {
+                let (a, b) = (date_of(&one(0), values)?, date_of(&one(1), values)?);
+                if b < a {
+                    return Err("the start date is after the end date".into());
                 }
+                let ((y0, m0, d0), (y1, m1, d1)) = (ymd(a), ymd(b));
+                let mut months = (y1 - y0) * 12 + (m1 - m0);
+                if d1 < d0 {
+                    months -= 1;
+                }
+                let unit = text(&one(2), values).to_uppercase();
+                Value::Num(match unit.as_str() {
+                    "D" => (split_date(b).0 - split_date(a).0) as f64,
+                    "M" => months as f64,
+                    "Y" => (months / 12) as f64,
+                    "YM" => (months % 12) as f64,
+                    // days past the last whole month
+                    "MD" => (split_date(b).0 - split_date(add_months(a, months)).0) as f64,
+                    // days past the last whole year
+                    "YD" => (split_date(b).0 - split_date(add_months(a, months / 12 * 12)).0) as f64,
+                    _ => return Err(format!("“{unit}” isn't a DATEDIF unit (D, M, Y, MD, YM or YD)")),
+                })
+            }
+            "EDATE" => Value::Date(add_months(date_of(&one(0), values)?, n(1)? as i64)),
+            "EOMONTH" => {
+                let (y, m, _) = ymd(add_months(date_of(&one(0), values)?, n(1)? as i64));
+                Value::Date(date_from_days(days_from_civil(y, m, days_in_month(y, m))))
+            }
+            // working days from one date to another, both counted (Monday to Friday)
+            "NETWORKDAYS" => {
+                let (a, b) = (split_date(date_of(&one(0), values)?).0, split_date(date_of(&one(1), values)?).0);
+                let (lo, hi, sign) = if a <= b { (a, b, 1) } else { (b, a, -1) };
+                Value::Num((sign * (lo..=hi).filter(|d| (d + 3).rem_euclid(7) < 5).count() as i64) as f64)
+            }
+            "DUR2DAYS" => match one(0) {
+                Value::Dur(s) => Value::Num(s / DAY),
+                v => Value::Num(num(&v, values)? / DAY),
             },
+            // DURATION(weeks, days, hours, minutes, seconds, milliseconds)
+            "DURATION" => {
+                let mut s = 0.0;
+                for (i, unit) in [604800.0, DAY, 3600.0, 60.0, 1.0, 0.001].into_iter().enumerate() {
+                    if i < args.len() {
+                        s += n(i)? * unit;
+                    }
+                }
+                Value::Dur(s)
+            }
             _ => return Err(format!("{} can't be calculated yet", f.name)),
         })
     })();
@@ -1332,21 +1618,50 @@ pub fn eval_tables(nodes: &[Node], row: u32, col: u32, values: &HashMap<(u32, u3
             },
             Node::List(_) => continue,
             Node::Neg => {
-                let a = st.pop().unwrap_or(Value::Num(0.0));
-                num(&a, values).map(|x| Value::Num(-x)).unwrap_or_else(Value::Err)
+                let a = scalar(st.pop().unwrap_or(Value::Num(0.0)), values);
+                match a {
+                    Value::Dur(d) => Value::Dur(-d),
+                    a => num(&a, values).map(|x| Value::Num(-x)).unwrap_or_else(Value::Err),
+                }
             }
             Node::Percent => {
                 let a = st.pop().unwrap_or(Value::Num(0.0));
                 num(&a, values).map(|x| Value::Num(x / 100.0)).unwrap_or_else(Value::Err)
             }
             Node::Bin(op) => {
-                let b = st.pop().unwrap_or(Value::Num(0.0));
-                let a = st.pop().unwrap_or(Value::Num(0.0));
+                let b = scalar(st.pop().unwrap_or(Value::Num(0.0)), values);
+                let a = scalar(st.pop().unwrap_or(Value::Num(0.0)), values);
                 let r = (|| -> Result<Value, String> {
+                    // dates and durations, as Numbers counts them: a date and a number of days or a
+                    // duration make a date; a date from a date, a duration
+                    match (op, &a, &b) {
+                        (Op::Add, Value::Date(d), Value::Num(n)) | (Op::Add, Value::Num(n), Value::Date(d)) => return Ok(Value::Date(d + n * DAY)),
+                        (Op::Add, Value::Date(d), Value::Dur(s)) | (Op::Add, Value::Dur(s), Value::Date(d)) => return Ok(Value::Date(d + s)),
+                        (Op::Sub, Value::Date(d), Value::Num(n)) => return Ok(Value::Date(d - n * DAY)),
+                        (Op::Sub, Value::Date(d), Value::Dur(s)) => return Ok(Value::Date(d - s)),
+                        (Op::Sub, Value::Date(x), Value::Date(y)) => return Ok(Value::Dur(x - y)),
+                        (Op::Sub, Value::Date(x), Value::Text(t)) => return Ok(Value::Dur(x - parse_date(t).ok_or(format!("“{t}” isn't a date"))?)),
+                        (Op::Sub, Value::Text(t), Value::Date(y)) => return Ok(Value::Dur(parse_date(t).ok_or(format!("“{t}” isn't a date"))? - y)),
+                        (Op::Add | Op::Sub, Value::Dur(x), Value::Dur(y)) => return Ok(Value::Dur(if matches!(op, Op::Add) { x + y } else { x - y })),
+                        (Op::Add | Op::Sub, Value::Dur(x), Value::Num(n)) => return Ok(Value::Dur(if matches!(op, Op::Add) { x + n * DAY } else { x - n * DAY })),
+                        (Op::Mul, Value::Dur(x), Value::Num(n)) | (Op::Mul, Value::Num(n), Value::Dur(x)) => return Ok(Value::Dur(x * n)),
+                        (Op::Div, Value::Dur(x), Value::Num(n)) if *n != 0.0 => return Ok(Value::Dur(x / n)),
+                        (Op::Div, Value::Dur(x), Value::Dur(y)) if *y != 0.0 => return Ok(Value::Num(x / y)),
+                        (Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Pow, Value::Date(_), _) | (Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Pow, _, Value::Date(_)) => {
+                            return Err("dates can only be added to or taken from (a number of days, a duration, another date)".into());
+                        }
+                        _ => {}
+                    }
                     Ok(match op {
                         Op::Concat => Value::Text(text(&a, values) + &text(&b, values)),
                         Op::Eq | Op::Ne | Op::Lt | Op::Gt | Op::Le | Op::Ge => {
+                            // (a date against a date, or text that reads as one)
+                            let as_dates = matches!(a, Value::Date(_)) || matches!(b, Value::Date(_));
                             let ord = match (num(&a, values), num(&b, values)) {
+                                _ if as_dates => match (date_of(&a, values), date_of(&b, values)) {
+                                    (Ok(x), Ok(y)) => x.partial_cmp(&y),
+                                    _ => Some(text(&a, values).to_lowercase().cmp(&text(&b, values).to_lowercase())),
+                                },
                                 (Ok(x), Ok(y)) => x.partial_cmp(&y),
                                 _ => Some(text(&a, values).to_lowercase().cmp(&text(&b, values).to_lowercase())),
                             };
@@ -1545,6 +1860,96 @@ pub fn to_text_with(nodes: &[Node], row: u32, col: u32, name: &dyn Fn(TableUid) 
 mod tests {
     use super::*;
 
+    /// A2 = 3/9/2027, A3 = 3/20/2027 7:30 PM, A4 = 12/31/2026, B2 = 2 days as a duration (issue #31).
+    fn date_vals() -> HashMap<(u32, u32), CellValue> {
+        let d = |y, m, dd| date_from_days(days_from_civil(y, m, dd));
+        HashMap::from([
+            ((1, 0), CellValue::Date(d(2027, 3, 9))),
+            ((2, 0), CellValue::Date(d(2027, 3, 20) + 19.5 * 3600.0)),
+            ((3, 0), CellValue::Date(d(2026, 12, 31))),
+            ((1, 1), CellValue::Duration(2.0 * DAY)),
+            ((1, 2), CellValue::Text("3/1/2027".into())),
+        ])
+    }
+
+    fn ev(f: &str, v: &HashMap<(u32, u32), CellValue>) -> Value {
+        eval(&parse(f, 9, 5).unwrap_or_else(|e| panic!("{f} doesn't parse: {e:?}")), 9, 5, v)
+    }
+
+    #[test]
+    fn dates_in_formulas() {
+        let v = date_vals();
+        let d = |y, m, dd| Value::Date(date_from_days(days_from_civil(y, m, dd)));
+        let num = |x: f64| Value::Num(x);
+        let cases: Vec<(&str, Value)> = vec![
+            // a date cell is a date, not 0
+            ("=A2", d(2027, 3, 9)),
+            ("=YEAR(A2)", num(2027.0)),
+            ("=MONTH(A2)", num(3.0)),
+            ("=DAY(A2)", num(9.0)),
+            ("=HOUR(A3)", num(19.0)),
+            ("=MINUTE(A3)", num(30.0)),
+            // dates and numbers of days, durations
+            ("=A2+7", d(2027, 3, 16)),
+            ("=7+A2", d(2027, 3, 16)),
+            ("=A2-9", d(2027, 2, 28)),
+            ("=A2+B2", d(2027, 3, 11)),
+            ("=A2-A4", Value::Dur(68.0 * DAY)),
+            ("=A2-C2", Value::Dur(8.0 * DAY)),
+            ("=DUR2DAYS(A2-A4)", num(68.0)),
+            ("=B2*3", Value::Dur(6.0 * DAY)),
+            // comparing
+            ("=A2>A4", Value::Bool(true)),
+            ("=A2=DATE(2027,3,9)", Value::Bool(true)),
+            ("=A2>\"3/1/2027\"", Value::Bool(true)),
+            ("=IF(A3>A2,\"later\",\"earlier\")", Value::Text("later".into())),
+            // date functions
+            ("=DATE(2027,14,1)", d(2028, 2, 1)),
+            ("=DATE(2027,3,0)", d(2027, 2, 28)),
+            ("=DAYS(A2,A4)", num(68.0)),
+            ("=DATEDIF(A4,A2,\"D\")", num(68.0)),
+            ("=DATEDIF(A4,A2,\"M\")", num(2.0)),
+            ("=DATEDIF(A4,A2,\"MD\")", num(9.0)),
+            ("=DATEDIF(DATE(2000,5,20),A2,\"Y\")", num(26.0)),
+            ("=EDATE(DATE(2027,1,31),1)", d(2027, 2, 28)),
+            ("=EOMONTH(A2,0)", d(2027, 3, 31)),
+            ("=EOMONTH(A2,-1)", d(2027, 2, 28)),
+            ("=WEEKDAY(A2)", num(3.0)),
+            ("=WEEKDAY(A2,2)", num(2.0)),
+            ("=NETWORKDAYS(DATE(2027,3,1),DATE(2027,3,12))", num(10.0)),
+            ("=DATEVALUE(\"March 9, 2027\")", d(2027, 3, 9)),
+            ("=YEAR(\"2027-03-09\")", num(2027.0)),
+            ("=MAX(A2:A4)", Value::Date(date_from_days(days_from_civil(2027, 3, 20)) + 19.5 * 3600.0)),
+            ("=MIN(A2:A4)", d(2026, 12, 31)),
+            ("=COUNTIF(A2:A4,\">1/1/2027\")", num(2.0)),
+            ("=\"Due \"&A2", Value::Text("Due 3/9/27".into())),
+        ];
+        for (f, want) in cases {
+            assert_eq!(ev(f, &v), want, "{f}");
+        }
+        // a date can't be multiplied
+        assert!(matches!(ev("=A2*2", &v), Value::Err(_)));
+        assert!(matches!(ev("=YEAR(\"soon\")", &v), Value::Err(_)));
+        // TODAY is a date at midnight, NOW one with the time
+        match (ev("=TODAY()", &v), ev("=NOW()", &v)) {
+            (Value::Date(t), Value::Date(n)) => assert!(t <= n && n - t < DAY && t % DAY == 0.0),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn dates_written_out() {
+        let d = |y, m, dd| Some(date_from_days(days_from_civil(y, m, dd)));
+        assert_eq!(parse_date("3/9/27"), d(2027, 3, 9));
+        assert_eq!(parse_date("2027-03-09"), d(2027, 3, 9));
+        assert_eq!(parse_date("Mar 9, 2027"), d(2027, 3, 9));
+        assert_eq!(parse_date("9 March 2027"), d(2027, 3, 9));
+        assert_eq!(parse_date("3/9/2027 7:30 PM"), d(2027, 3, 9).map(|x| x + 19.5 * 3600.0));
+        assert_eq!(parse_date("2/30/2027"), None);
+        assert_eq!(parse_date("hello"), None);
+        assert_eq!(parse_date("12"), None);
+    }
+
     fn vals() -> HashMap<(u32, u32), CellValue> {
         // B2:B4 = 2, 3, 5 (the Mac's R30 table)
         [((1, 1), 2.0), ((2, 1), 3.0), ((3, 1), 5.0)].into_iter().map(|(k, v)| (k, CellValue::Number(v))).collect()
@@ -1699,3 +2104,10 @@ mod tests {
         assert_eq!(quote_name("Table 2"), "Table 2");
     }
 }
+
+trait Pipe: Sized {
+    fn pipe<R>(self, f: impl FnOnce(Self) -> R) -> R {
+        f(self)
+    }
+}
+impl<T> Pipe for T {}
