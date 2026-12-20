@@ -312,15 +312,30 @@ mod tests {
     use kn_model::Color;
     use std::collections::BTreeMap;
 
+    /// One graphics device and the shader for all the tests, used one test at a time (making and
+    /// dropping hundreds of devices from several test threads crashed Mesa's Intel driver).
+    fn shared() -> Result<std::sync::MutexGuard<'static, (wgpu::Device, wgpu::Queue, Pipeline)>, String> {
+        static GPU: std::sync::OnceLock<Result<std::sync::Mutex<(wgpu::Device, wgpu::Queue, Pipeline)>, String>> = std::sync::OnceLock::new();
+        let made = GPU.get_or_init(|| {
+            let instance = wgpu::Instance::default();
+            let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).map_err(|e| format!("no wgpu adapter: {e}"))?;
+            let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).map_err(|e| format!("request_device: {e}"))?;
+            eprintln!("[motion_gpu] adapter: {:?}", adapter.get_info().name);
+            let pipe = checked(&device, || Pipeline::new(&device))?;
+            Ok(std::sync::Mutex::new((device, queue, pipe)))
+        });
+        match made {
+            Ok(m) => Ok(m.lock().unwrap_or_else(|e| e.into_inner())),
+            Err(e) => Err(e.clone()),
+        }
+    }
+
     /// `bg` drawn by the shader, read back as RGBA bytes (as kn_render::motion::render gives).
     fn render_headless(bg: &MotionBg, t: f32, w: u32, h: u32) -> Result<Vec<u8>, String> {
-        let instance = wgpu::Instance::default();
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).map_err(|e| format!("no wgpu adapter: {e}"))?;
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).map_err(|e| format!("request_device: {e}"))?;
-        eprintln!("[motion_gpu] adapter: {:?}", adapter.get_info().name);
-        let pipe = checked(&device, || Pipeline::new(&device))?;
-        let tex = new_texture(&device, w, h);
-        pipe.render(&device, &queue, &tex.create_view(&Default::default()), bg, t, w, h);
+        let gpu = shared()?;
+        let (device, queue, pipe) = (&gpu.0, &gpu.1, &gpu.2);
+        let tex = new_texture(device, w, h);
+        pipe.render(device, queue, &tex.create_view(&Default::default()), bg, t, w, h);
         let padded = (w * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let staging = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (padded * h) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -343,6 +358,9 @@ mod tests {
             let start = row * padded as usize;
             out.extend_from_slice(&data[start..start + (w * 4) as usize]);
         }
+        drop(data);
+        staging.unmap();
+        tex.destroy();
         Ok(out)
     }
 
