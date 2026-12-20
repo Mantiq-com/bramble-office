@@ -72,6 +72,7 @@ window-vibrancy = "0.6"
 # mic.rs: recording the microphone (WASAPI; Linux runs pw-record / arecord)
 [target.'cfg(target_os = "windows")'.dependencies]
 cpal = "0.18.2"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading"] }
 
 # macOS: our own NSVisualEffectView, put BEHIND the content view (window-vibrancy adds it as a
 # subview of the content view, which on a layer-backed Metal view covers everything drawn)

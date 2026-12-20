@@ -134,7 +134,8 @@ const CALIBRATION: &[(&str, f32)] = &[
     ("Purple Vista", 0.561),
 ];
 
-fn time_factor(bg: &MotionBg) -> f32 {
+/// (also the graphics card's copy's, kn-app's motion_gpu)
+pub fn time_factor(bg: &MotionBg) -> f32 {
     if let Some((_, f)) = CALIBRATION.iter().find(|(n, _)| *n == bg.name) {
         return *f;
     }

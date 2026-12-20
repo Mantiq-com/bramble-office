@@ -326,10 +326,39 @@ fn settle(p: &Path) {
         for e in std::fs::read_dir(p).unwrap().flatten() {
             settle(&e.path());
         }
-        std::fs::File::open(p).unwrap().set_modified(t).unwrap();
-    } else {
-        std::fs::File::options().write(true).open(p).unwrap().set_modified(t).unwrap();
     }
+    set_modified(p, t);
+}
+
+#[cfg(windows)]
+fn set_modified(p: &Path, t: std::time::SystemTime) {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+
+    let flags = if p.is_dir() {
+        FILE_FLAG_BACKUP_SEMANTICS
+    } else {
+        0
+    };
+    std::fs::OpenOptions::new()
+        .access_mode(FILE_WRITE_ATTRIBUTES)
+        .custom_flags(flags)
+        .open(p)
+        .unwrap()
+        .set_modified(t)
+        .unwrap();
+}
+
+#[cfg(not(windows))]
+fn set_modified(p: &Path, t: std::time::SystemTime) {
+    let file = if p.is_dir() {
+        std::fs::File::open(p).unwrap()
+    } else {
+        std::fs::File::options().write(true).open(p).unwrap()
+    };
+    file.set_modified(t).unwrap();
 }
 
 fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {

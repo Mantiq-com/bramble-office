@@ -6,9 +6,9 @@
 //! the sound. The UI thread only uploads the newest frame to a texture; it never waits on a child.
 //! Dropping a player kills its children (the worker thread reaps them).
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -17,6 +17,313 @@ use web_time::{Duration, Instant};
 use egui::{ColorImage, TextureHandle, TextureOptions};
 use kn_format::ObjId;
 use kn_model::{Document, MovieData};
+
+fn tool_exe_name(name: &str) -> String {
+    if cfg!(target_os = "windows") && !name.to_ascii_lowercase().ends_with(".exe") {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    }
+}
+
+fn resolve_tool_with(name: &str, env_dir: Option<&Path>, exe_dir: Option<&Path>) -> PathBuf {
+    let exe_name = tool_exe_name(name);
+    if let Some(dir) = env_dir {
+        let p = dir.join(&exe_name);
+        if p.is_file() {
+            return p;
+        }
+    }
+    if let Some(dir) = exe_dir {
+        let p = dir.join("bin").join(&exe_name);
+        if p.is_file() {
+            return p;
+        }
+    }
+    PathBuf::from(name)
+}
+
+/// The `ffmpeg`, `ffprobe` or `ffplay` to run: the one in KEYDECK_FFMPEG_DIR, else one in a
+/// `bin` folder next to the app (a portable zip, or a copy that came with the installer), else
+/// the system's (PATH).
+pub fn resolve_tool(name: &str) -> PathBuf {
+    let env_dir = std::env::var_os("KEYDECK_FFMPEG_DIR").map(PathBuf::from);
+    let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
+    resolve_tool_with(name, env_dir.as_deref(), exe_dir.as_deref())
+}
+
+/// What the ffmpeg found can do with the graphics card: decoding (`-hwaccels`) and the
+/// encoders it was built with (`-encoders`). An encoder being listed only means ffmpeg knows
+/// it; whether the computer's card and driver can run it is found out by trying (and falling
+/// back to the processor). NVIDIA was tried on a real card by the author of #33; AMD (AMF) and
+/// Intel (Quick Sync) are handled the same way but were not tried on real cards.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HwMediaCaps {
+    pub ffmpeg_path: Option<PathBuf>,
+    pub hwaccels: Vec<String>,
+    pub encoders: Vec<String>,
+    pub has_d3d11va: bool,
+    pub has_cuda: bool,
+    pub has_av1_nvenc: bool,
+    pub has_hevc_nvenc: bool,
+    pub has_h264_nvenc: bool,
+    pub has_av1_amf: bool,
+    pub has_hevc_amf: bool,
+    pub has_h264_amf: bool,
+    pub has_av1_qsv: bool,
+    pub has_hevc_qsv: bool,
+    pub has_h264_qsv: bool,
+    pub has_libsvtav1: bool,
+    pub has_libx265: bool,
+    pub has_libx264: bool,
+}
+
+impl HwMediaCaps {
+    /// One line for Settings: the graphics-card encoders ffmpeg offers, by maker.
+    pub fn summary(&self) -> String {
+        if self.ffmpeg_path.is_none() {
+            return "ffmpeg not found".into();
+        }
+        let list = |av1: bool, hevc: bool, h264: bool| {
+            let v: Vec<&str> = [(av1, "AV1"), (hevc, "HEVC"), (h264, "H.264")].iter().filter(|c| c.0).map(|c| c.1).collect();
+            v.join(", ")
+        };
+        let mut parts = Vec::new();
+        for (name, l) in [
+            ("NVIDIA", list(self.has_av1_nvenc, self.has_hevc_nvenc, self.has_h264_nvenc)),
+            ("Intel", list(self.has_av1_qsv, self.has_hevc_qsv, self.has_h264_qsv)),
+            ("AMD", list(self.has_av1_amf, self.has_hevc_amf, self.has_h264_amf)),
+        ] {
+            if !l.is_empty() {
+                parts.push(format!("{name} ({l})"));
+            }
+        }
+        if parts.is_empty() {
+            "ffmpeg has no graphics card encoders".into()
+        } else {
+            format!("ffmpeg's graphics card encoders: {}", parts.join(", "))
+        }
+    }
+}
+
+/// Reads `ffmpeg -hwaccels` and `ffmpeg -encoders`.
+pub fn parse_hw_caps(ffmpeg_path: Option<PathBuf>, hwaccels_stdout: &str, encoders_stdout: &str) -> HwMediaCaps {
+    let mut hwaccels = Vec::new();
+    for line in hwaccels_stdout.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with("Hardware acceleration") {
+            continue;
+        }
+        hwaccels.push(line.to_string());
+    }
+    let mut encoders = Vec::new();
+    for line in encoders_stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("Encoders:") || trimmed.starts_with("--") || trimmed.contains(" = ") {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let _flags = parts.next();
+        if let Some(name) = parts.next() {
+            encoders.push(name.to_string());
+        }
+    }
+    let has_hw = |k: &str| hwaccels.iter().any(|h| h == k);
+    let has_enc = |k: &str| encoders.iter().any(|e| e == k);
+    HwMediaCaps {
+        ffmpeg_path,
+        has_d3d11va: has_hw("d3d11va"),
+        has_cuda: has_hw("cuda"),
+        has_av1_nvenc: has_enc("av1_nvenc"),
+        has_hevc_nvenc: has_enc("hevc_nvenc"),
+        has_h264_nvenc: has_enc("h264_nvenc"),
+        has_av1_amf: has_enc("av1_amf"),
+        has_hevc_amf: has_enc("hevc_amf"),
+        has_h264_amf: has_enc("h264_amf"),
+        has_av1_qsv: has_enc("av1_qsv"),
+        has_hevc_qsv: has_enc("hevc_qsv"),
+        has_h264_qsv: has_enc("h264_qsv"),
+        has_libsvtav1: has_enc("libsvtav1"),
+        has_libx265: has_enc("libx265"),
+        has_libx264: has_enc("libx264"),
+        hwaccels,
+        encoders,
+    }
+}
+
+static HW_CAPS: Mutex<Option<HwMediaCaps>> = Mutex::new(None);
+static HW_PROBE_STARTED: AtomicBool = AtomicBool::new(false);
+
+fn run_hw_probe_blocking() -> HwMediaCaps {
+    let tool = resolve_tool("ffmpeg");
+    let mut hw_cmd = Command::new(&tool);
+    crate::no_console(&mut hw_cmd);
+    let hw_out = hw_cmd.args(["-hide_banner", "-hwaccels"]).stdin(Stdio::null()).stderr(Stdio::null()).output().ok();
+    let mut enc_cmd = Command::new(&tool);
+    crate::no_console(&mut enc_cmd);
+    let enc_out = enc_cmd.args(["-hide_banner", "-encoders"]).stdin(Stdio::null()).stderr(Stdio::null()).output().ok();
+    let found = hw_out.as_ref().is_some_and(|o| o.status.success()) || enc_out.as_ref().is_some_and(|o| o.status.success());
+    let hw_str = hw_out.map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    let enc_str = enc_out.map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    parse_hw_caps(found.then_some(tool), &hw_str, &enc_str)
+}
+
+/// Ask ffmpeg what it can do, once, in the background (Settings, and Windows playback).
+pub fn start_hw_probe() {
+    if !HW_PROBE_STARTED.swap(true, Ordering::Relaxed) {
+        refresh_hw_probe();
+    }
+}
+
+/// Ask again (ffmpeg or a driver installed meanwhile).
+pub fn refresh_hw_probe() {
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::spawn(|| {
+        let caps = run_hw_probe_blocking();
+        if let Ok(mut g) = HW_CAPS.lock() {
+            *g = Some(caps);
+        }
+    });
+}
+
+/// What ffmpeg can do, if it was asked already.
+pub fn hw_caps() -> Option<HwMediaCaps> {
+    HW_CAPS.lock().ok().and_then(|g| g.clone())
+}
+
+/// What ffmpeg can do, asking now if it wasn't asked yet (for background threads: it waits for
+/// two short ffmpeg runs).
+pub fn hw_caps_now() -> HwMediaCaps {
+    if let Some(c) = hw_caps() {
+        return c;
+    }
+    HW_PROBE_STARTED.store(true, Ordering::Relaxed);
+    let caps = run_hw_probe_blocking();
+    if let Ok(mut g) = HW_CAPS.lock() {
+        *g = Some(caps.clone());
+    }
+    caps
+}
+
+/// Settings > Performance > Video playback: decoding movies on the graphics card (Windows:
+/// DirectX's D3D11VA or NVIDIA's CUDA; elsewhere movies are always decoded by the processor).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoHwMode {
+    Auto,
+    D3d11va,
+    Cuda,
+    Software,
+}
+
+impl VideoHwMode {
+    pub fn from_key(k: &str) -> Self {
+        match k {
+            "d3d11va" => Self::D3d11va,
+            "cuda" => Self::Cuda,
+            "software" => Self::Software,
+            _ => Self::Auto,
+        }
+    }
+}
+
+static VIDEO_HW_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn set_video_hw_mode(mode: VideoHwMode) {
+    let v = match mode {
+        VideoHwMode::Auto => 0,
+        VideoHwMode::D3d11va => 1,
+        VideoHwMode::Cuda => 2,
+        VideoHwMode::Software => 3,
+    };
+    VIDEO_HW_MODE.store(v, Ordering::Relaxed);
+}
+
+pub fn video_hw_mode() -> VideoHwMode {
+    match VIDEO_HW_MODE.load(Ordering::Relaxed) {
+        1 => VideoHwMode::D3d11va,
+        2 => VideoHwMode::Cuda,
+        3 => VideoHwMode::Software,
+        _ => VideoHwMode::Auto,
+    }
+}
+
+fn hwaccel_args_for_mode(mode: VideoHwMode, caps: Option<&HwMediaCaps>, allow_hw: bool) -> Vec<&'static str> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (mode, caps, allow_hw);
+        Vec::new()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if !allow_hw || mode == VideoHwMode::Software {
+            return Vec::new();
+        }
+        match mode {
+            VideoHwMode::Cuda => {
+                if caps.is_none_or(|c| c.has_cuda) {
+                    vec!["-hwaccel", "cuda"]
+                } else {
+                    Vec::new()
+                }
+            }
+            VideoHwMode::D3d11va => {
+                if caps.is_none_or(|c| c.has_d3d11va) {
+                    vec!["-hwaccel", "d3d11va"]
+                } else {
+                    Vec::new()
+                }
+            }
+            VideoHwMode::Auto => match caps {
+                Some(c) if c.has_d3d11va => vec!["-hwaccel", "d3d11va"],
+                Some(c) if c.has_cuda => vec!["-hwaccel", "cuda"],
+                None => vec!["-hwaccel", "d3d11va"],
+                _ => Vec::new(),
+            },
+            VideoHwMode::Software => Vec::new(),
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn set_process_suspended(pid: u32, suspend: bool) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32};
+    use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, SuspendThread, THREAD_SUSPEND_RESUME};
+
+    // SAFETY: ToolHelp32 snapshot handle is checked against INVALID_HANDLE_VALUE and always closed
+    // before returning. `THREADENTRY32.dwSize` is initialized before calling `Thread32First`/`Next`.
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+    if snap == INVALID_HANDLE_VALUE || snap.is_null() {
+        return false;
+    }
+    let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
+    entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+    let mut touched = false;
+    // SAFETY: `snap` is a valid snapshot handle and `entry` has `dwSize` set.
+    if unsafe { Thread32First(snap, &mut entry) } != 0 {
+        loop {
+            if entry.th32OwnerProcessID == pid {
+                // SAFETY: Opening a thread with `THREAD_SUSPEND_RESUME` and closing the handle immediately after.
+                let th = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
+                if !th.is_null() {
+                    let prev = if suspend {
+                        unsafe { SuspendThread(th) }
+                    } else {
+                        unsafe { ResumeThread(th) }
+                    };
+                    if prev != u32::MAX {
+                        touched = true;
+                    }
+                    unsafe { CloseHandle(th) };
+                }
+            }
+            if unsafe { Thread32Next(snap, &mut entry) } == 0 {
+                break;
+            }
+        }
+    }
+    unsafe { CloseHandle(snap) };
+    touched
+}
 
 fn cache_dir() -> PathBuf {
     let base = std::env::var_os("XDG_CACHE_HOME")
@@ -154,11 +461,18 @@ impl Shared {
         self.stop.load(Ordering::Relaxed)
     }
 
-    /// Freeze (SIGSTOP) or continue (SIGCONT) the decoder and sound processes.
+    /// Freeze (SIGSTOP / SuspendThread) or continue (SIGCONT / ResumeThread) the decoder and sound processes.
     fn signal(&self, stop: bool) {
         if let Ok(ch) = self.children.lock() {
             for c in ch.iter() {
-                let _ = Command::new("kill").arg(if stop { "-STOP" } else { "-CONT" }).arg(c.id().to_string()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+                #[cfg(target_os = "windows")]
+                {
+                    let _ = set_process_suspended(c.id(), stop);
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    let _ = Command::new("kill").arg(if stop { "-STOP" } else { "-CONT" }).arg(c.id().to_string()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+                }
             }
         }
     }
@@ -299,7 +613,9 @@ impl Drop for Player {
 
 /// (frames per second, has video, has audio) from ffprobe.
 fn probe(path: &PathBuf) -> (f64, bool, bool) {
-    let out = Command::new("ffprobe")
+    let mut cmd = Command::new(resolve_tool("ffprobe"));
+    crate::no_console(&mut cmd);
+    let out = cmd
         .args(["-v", "error", "-show_entries", "stream=codec_type,avg_frame_rate", "-of", "csv=p=0"])
         .arg(path)
         .stdin(Stdio::null())
@@ -356,6 +672,7 @@ fn worker(sh: &Shared, spec: &Spec, ctx: &egui::Context) {
     let mut seq = 0u64;
     // where this pass starts (a jump restarts the pass there)
     let mut offset = f64::from(spec.start);
+    let mut allow_hw = true;
     'pass: loop {
         if sh.stopped() {
             return;
@@ -371,7 +688,8 @@ fn worker(sh: &Shared, spec: &Spec, ctx: &egui::Context) {
             }};
         }
         if audio {
-            let mut c = Command::new("ffplay");
+            let mut c = Command::new(resolve_tool("ffplay"));
+            crate::no_console(&mut c);
             c.args(["-nodisp", "-autoexit", "-loglevel", "quiet", "-volume", &format!("{}", (spec.volume * 100.0).round() as u32)]);
             if offset > 0.0 {
                 c.args(["-ss", &format!("{:.3}", offset)]);
@@ -389,9 +707,18 @@ fn worker(sh: &Shared, spec: &Spec, ctx: &egui::Context) {
                 Err(e) => eprintln!("couldn't start ffplay: {e}"),
             }
         }
+        let mut hw_used = false;
+        let mut decoded_frames = 0u64;
         if let Some([w, h]) = video {
-            let mut c = Command::new("ffmpeg");
+            let mut c = Command::new(resolve_tool("ffmpeg"));
+            crate::no_console(&mut c);
             c.args(["-nostdin", "-loglevel", "error", "-threads", "0"]);
+            let caps = hw_caps();
+            let hw_args = hwaccel_args_for_mode(video_hw_mode(), caps.as_ref(), allow_hw);
+            if !hw_args.is_empty() {
+                hw_used = true;
+                c.args(&hw_args);
+            }
             if offset > 0.0 {
                 c.args(["-ss", &format!("{:.3}", offset)]);
             }
@@ -442,6 +769,7 @@ fn worker(sh: &Shared, spec: &Spec, ctx: &egui::Context) {
                     std::thread::sleep(due - now);
                 }
                 n += 1;
+                decoded_frames += 1;
                 seq += 1;
                 if let Ok(mut f) = sh.frame.lock() {
                     let rgba = match f.take() {
@@ -480,6 +808,13 @@ fn worker(sh: &Shared, spec: &Spec, ctx: &egui::Context) {
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
+        }
+        // the graphics card couldn't decode it (no frame came): the pass again, at once (not after
+        // its sound has played), decoded by the processor
+        if hw_used && decoded_frames == 0 && !sh.stopped() {
+            sh.reap();
+            allow_hw = false;
+            continue 'pass;
         }
         // finished one pass: wait for the sound to end too, then reap
         while !sh.stopped() && sh.children.lock().map(|mut ch| ch.iter_mut().any(|c| matches!(c.try_wait(), Ok(None)))).unwrap_or(false) {
@@ -522,7 +857,7 @@ pub fn camera_device() -> String {
     if let Some(d) = CAMERA.lock().ok().and_then(|c| c.clone()).filter(|d| !d.is_empty()) {
         return d;
     }
-    cameras().into_iter().next().map(|(d, _)| d).unwrap_or_else(|| "/dev/video0".into())
+    cameras().into_iter().next().map(|(d, _)| d).unwrap_or_else(|| if cfg!(target_os = "windows") { String::new() } else { "/dev/video0".into() })
 }
 
 pub fn set_camera_device(dev: &str) {
@@ -531,60 +866,333 @@ pub fn set_camera_device(dev: &str) {
     }
 }
 
-/// Cameras (video capture devices) with their names, from /sys/class/video4linux. A camera
-/// often has several nodes (metadata, IR): only the first node of each named device is kept.
-pub fn cameras() -> Vec<(String, String)> {
+/// Windows: the cameras in `ffmpeg -list_devices true -f dshow -i dummy` (its error output), as
+/// (device, name); DirectShow opens a camera by its name. Both the newer listing ("(video)" after
+/// each name) and the older one (a "DirectShow video devices" heading) are read.
+pub fn parse_dshow_cameras(stderr: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
-    let Ok(rd) = std::fs::read_dir("/sys/class/video4linux") else { return out };
-    let mut nodes: Vec<(u32, String, String)> = rd
-        .flatten()
-        .filter_map(|e| {
-            let node = e.file_name().to_string_lossy().to_string();
-            let n: u32 = node.strip_prefix("video")?.parse().ok()?;
-            let name = std::fs::read_to_string(e.path().join("name")).ok()?.trim().to_string();
-            // index 0 is the capture node of a device (others are metadata)
-            let index = std::fs::read_to_string(e.path().join("index")).ok().and_then(|i| i.trim().parse::<u32>().ok()).unwrap_or(0);
-            (index == 0).then_some((n, format!("/dev/{node}"), name))
-        })
-        .collect();
-    nodes.sort();
-    for (_, dev, name) in nodes {
-        if !out.iter().any(|(_, n)| *n == name) {
-            out.push((dev, name));
+    let mut in_video_section = false;
+    for line in stderr.lines() {
+        let trimmed = line.trim();
+        if trimmed.contains("DirectShow video devices") {
+            in_video_section = true;
+            continue;
+        }
+        if trimmed.contains("DirectShow audio devices") {
+            in_video_section = false;
+            continue;
+        }
+        if trimmed.contains("Alternative name") {
+            continue;
+        }
+        let is_video_line = trimmed.ends_with("(video)") || (in_video_section && !trimmed.ends_with("(audio)"));
+        if !is_video_line {
+            continue;
+        }
+        if let Some(start) = trimmed.find('"') {
+            if let Some(end) = trimmed[start + 1..].find('"') {
+                let name = trimmed[start + 1..start + 1 + end].trim().to_string();
+                if !name.is_empty() && !out.iter().any(|(d, _)| *d == name) {
+                    out.push((name.clone(), name));
+                }
+            }
         }
     }
     out
 }
 
+#[cfg(target_os = "windows")]
+static WIN_CAMERAS: OnceLock<Mutex<Vec<(String, String)>>> = OnceLock::new();
+#[cfg(target_os = "windows")]
+static WIN_CAMERA_PROBE_STARTED: AtomicBool = AtomicBool::new(false);
+
+/// Windows: list the cameras once, in the background (asking ffmpeg takes a moment).
+pub fn start_camera_probe() {
+    #[cfg(target_os = "windows")]
+    if !WIN_CAMERA_PROBE_STARTED.swap(true, Ordering::Relaxed) {
+        refresh_cameras();
+    }
+}
+
+/// Windows: list the cameras again (Format > Live Video > Refresh, after plugging one in).
+/// Elsewhere the list is read fresh each time, so there is nothing to do.
+pub fn refresh_cameras() {
+    #[cfg(target_os = "windows")]
+    {
+        let slot = WIN_CAMERAS.get_or_init(|| Mutex::new(Vec::new()));
+        std::thread::spawn(move || {
+            let mut cmd = Command::new(resolve_tool("ffmpeg"));
+            crate::no_console(&mut cmd);
+            let out = cmd
+                .args(["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .output()
+                .ok();
+            if let Some(o) = out {
+                let list = parse_dshow_cameras(&String::from_utf8_lossy(&o.stderr));
+                if let Ok(mut g) = slot.lock() {
+                    *g = list;
+                }
+            }
+        });
+    }
+}
+
+/// Cameras (video capture devices) with their names: from /sys/class/video4linux (a camera
+/// often has several nodes, metadata and IR: only the first node of each named device is
+/// kept), or on Windows the DirectShow list ffmpeg gave.
+pub fn cameras() -> Vec<(String, String)> {
+    #[cfg(target_os = "windows")]
+    {
+        start_camera_probe();
+        return WIN_CAMERAS.get().and_then(|m| m.lock().ok().map(|g| g.clone())).unwrap_or_default();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let mut out: Vec<(String, String)> = Vec::new();
+        let Ok(rd) = std::fs::read_dir("/sys/class/video4linux") else { return out };
+        let mut nodes: Vec<(u32, String, String)> = rd
+            .flatten()
+            .filter_map(|e| {
+                let node = e.file_name().to_string_lossy().to_string();
+                let n: u32 = node.strip_prefix("video")?.parse().ok()?;
+                let name = std::fs::read_to_string(e.path().join("name")).ok()?.trim().to_string();
+                // index 0 is the capture node of a device (others are metadata)
+                let index = std::fs::read_to_string(e.path().join("index")).ok().and_then(|i| i.trim().parse::<u32>().ok()).unwrap_or(0);
+                (index == 0).then_some((n, format!("/dev/{node}"), name))
+            })
+            .collect();
+        nodes.sort();
+        for (_, dev, name) in nodes {
+            if !out.iter().any(|(_, n)| *n == name) {
+                out.push((dev, name));
+            }
+        }
+        out
+    }
+}
+
+/// Windows camera frames: the next BMP picture from ffmpeg's `image2pipe` stream, as RGBA
+/// (opaque) in `out_rgba`, with its size. Each frame carries its own header, so a stream that
+/// starts mid-frame or has stray bytes finds its way back to the next "BM" instead of showing
+/// shifted, tinted pictures as raw frames did. None when the stream ends.
+pub fn read_bmp_frame<R: Read>(
+    reader: &mut R,
+    expected_w: u32,
+    expected_h: u32,
+    raw_buf: &mut Vec<u8>,
+    out_rgba: &mut Vec<u8>,
+) -> Option<(u32, u32)> {
+    let mut pushback: VecDeque<u8> = VecDeque::new();
+    let next_byte = |r: &mut R, pb: &mut VecDeque<u8>| -> Option<u8> {
+        if let Some(b) = pb.pop_front() {
+            return Some(b);
+        }
+        let mut b = [0u8; 1];
+        r.read_exact(&mut b).ok()?;
+        Some(b[0])
+    };
+    let read_exact_buf = |r: &mut R, pb: &mut VecDeque<u8>, mut dst: &mut [u8]| -> bool {
+        while !dst.is_empty() && !pb.is_empty() {
+            if let Some(b) = pb.pop_front() {
+                dst[0] = b;
+                dst = &mut dst[1..];
+            }
+        }
+        if dst.is_empty() {
+            return true;
+        }
+        r.read_exact(dst).is_ok()
+    };
+
+    loop {
+        let mut b0 = next_byte(reader, &mut pushback)?;
+        while b0 != b'B' {
+            b0 = next_byte(reader, &mut pushback)?;
+        }
+        let b1 = next_byte(reader, &mut pushback)?;
+        if b1 != b'M' {
+            pushback.push_front(b1);
+            continue;
+        }
+        let mut hdr = [0u8; 52];
+        if !read_exact_buf(reader, &mut pushback, &mut hdr) {
+            return None;
+        }
+
+        let file_size = u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]) as usize;
+        let pixel_offset = u32::from_le_bytes([hdr[8], hdr[9], hdr[10], hdr[11]]) as usize;
+        let dib_size = u32::from_le_bytes([hdr[12], hdr[13], hdr[14], hdr[15]]);
+        let bmp_w = i32::from_le_bytes([hdr[16], hdr[17], hdr[18], hdr[19]]);
+        let bmp_h = i32::from_le_bytes([hdr[20], hdr[21], hdr[22], hdr[23]]);
+        let planes = u16::from_le_bytes([hdr[24], hdr[25]]);
+        let bpp = u16::from_le_bytes([hdr[26], hdr[27]]);
+        let compression = u32::from_le_bytes([hdr[28], hdr[29], hdr[30], hdr[31]]);
+
+        let valid = dib_size >= 40
+            && planes == 1
+            && compression == 0
+            && (bpp == 24 || bpp == 32)
+            && bmp_w > 0
+            && bmp_h != 0
+            && pixel_offset >= 54
+            && file_size <= 64 * 1024 * 1024;
+
+        if valid {
+            let bw = bmp_w as u32;
+            let bh = bmp_h.unsigned_abs();
+            let bytes_per_px = (bpp / 8) as usize;
+            let row_stride = (bw as usize * bytes_per_px + 3) & !3;
+            if let Some(payload_len) = row_stride.checked_mul(bh as usize) {
+                if bw == expected_w && bh == expected_h && file_size >= pixel_offset.saturating_add(payload_len) {
+                    let mut extra = pixel_offset - 54;
+                    while extra > 0 {
+                        let _ = next_byte(reader, &mut pushback)?;
+                        extra -= 1;
+                    }
+                    raw_buf.resize(payload_len, 0);
+                    if !read_exact_buf(reader, &mut pushback, raw_buf) {
+                        return None;
+                    }
+                    let mut trailing = file_size - pixel_offset - payload_len;
+                    while trailing > 0 {
+                        let _ = next_byte(reader, &mut pushback)?;
+                        trailing -= 1;
+                    }
+                    let bw_usize = bw as usize;
+                    let bh_usize = bh as usize;
+                    out_rgba.resize(bw_usize * bh_usize * 4, 0);
+                    let top_down = bmp_h < 0;
+                    for y in 0..bh_usize {
+                        let src_y = if top_down { y } else { bh_usize - 1 - y };
+                        let src_row = &raw_buf[src_y * row_stride..src_y * row_stride + bw_usize * bytes_per_px];
+                        let dst_row = &mut out_rgba[y * bw_usize * 4..(y + 1) * bw_usize * 4];
+                        for x in 0..bw_usize {
+                            let s = x * bytes_per_px;
+                            let d = x * 4;
+                            dst_row[d] = src_row[s + 2];
+                            dst_row[d + 1] = src_row[s + 1];
+                            dst_row[d + 2] = src_row[s];
+                            dst_row[d + 3] = 255;
+                        }
+                    }
+                    return Some((bw, bh));
+                }
+            }
+        }
+
+        // False "BM" sync: push hdr bytes back in order so any real "BM" inside hdr is still scanned.
+        for &b in hdr.iter().rev() {
+            pushback.push_front(b);
+        }
+    }
+}
+
 fn camera_worker(sh: &Shared, w: u32, h: u32, ctx: &egui::Context) {
     let device = camera_device();
-    let mut c = Command::new("ffmpeg");
-    c.args(["-nostdin", "-loglevel", "error", "-f", "v4l2", "-i", &device]);
-    c.args(["-an", "-vf", &format!("scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"), "-f", "rawvideo", "-pix_fmt", "rgba", "-"]);
+    #[cfg(target_os = "windows")]
+    if device.is_empty() || device.starts_with("/dev/") {
+        return;
+    }
+    let mut c = Command::new(resolve_tool("ffmpeg"));
+    crate::no_console(&mut c);
+    #[cfg(target_os = "windows")]
+    c.args([
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "dshow",
+        "-rtbufsize",
+        "100M",
+        "-i",
+        &format!("video={device}"),
+        "-an",
+        "-vf",
+        &format!("scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1"),
+        "-f",
+        "image2pipe",
+        "-vcodec",
+        "bmp",
+        "-pix_fmt",
+        "bgr24",
+        "-",
+    ]);
+    #[cfg(not(target_os = "windows"))]
+    c.args([
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-f",
+        "v4l2",
+        "-i",
+        &device,
+        "-an",
+        "-vf",
+        &format!("scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"),
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgba",
+        "-",
+    ]);
     c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     let Ok(mut child) = c.spawn() else { return };
     let mut out = child.stdout.take();
     if let Ok(mut ch) = sh.children.lock() {
         ch.push(child);
     }
-    let frame_len = (w * h * 4) as usize;
-    let mut buf = vec![0u8; frame_len];
-    let mut seq = 0u64;
-    while let Some(o) = out.as_mut() {
-        if o.read_exact(&mut buf).is_err() || sh.stopped() {
-            break;
+    #[cfg(target_os = "windows")]
+    {
+        let Some(o) = out.take() else { return };
+        let mut reader = std::io::BufReader::with_capacity(64 * 1024, o);
+        let mut raw_buf = Vec::new();
+        let mut rgba_buf = Vec::new();
+        let mut seq = 0u64;
+        while !sh.stopped() {
+            let Some((fw, fh)) = read_bmp_frame(&mut reader, w, h, &mut raw_buf, &mut rgba_buf) else {
+                break;
+            };
+            let frame_len = (fw as usize) * (fh as usize) * 4;
+            seq += 1;
+            if let Ok(mut f) = sh.frame.lock() {
+                let rgba = match f.take() {
+                    Some(mut old) if old.rgba.len() == frame_len => {
+                        old.rgba.copy_from_slice(&rgba_buf);
+                        old.rgba
+                    }
+                    _ => rgba_buf.clone(),
+                };
+                *f = Some(Frame { seq, size: [fw as usize, fh as usize], rgba });
+            }
+            ctx.request_repaint();
         }
-        seq += 1;
-        if let Ok(mut f) = sh.frame.lock() {
-            *f = Some(Frame { seq, size: [w as usize, h as usize], rgba: buf.clone() });
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let frame_len = (w * h * 4) as usize;
+        let mut buf = vec![0u8; frame_len];
+        let mut seq = 0u64;
+        while let Some(o) = out.as_mut() {
+            if o.read_exact(&mut buf).is_err() || sh.stopped() {
+                break;
+            }
+            seq += 1;
+            if let Ok(mut f) = sh.frame.lock() {
+                *f = Some(Frame { seq, size: [w as usize, h as usize], rgba: buf.clone() });
+            }
+            ctx.request_repaint();
         }
-        ctx.request_repaint();
     }
 }
 
 /// Length of a movie file in seconds (ffprobe), if known.
 pub fn duration(path: &std::path::Path) -> Option<f64> {
-    let out = Command::new("ffprobe")
+    let mut cmd = Command::new(resolve_tool("ffprobe"));
+    crate::no_console(&mut cmd);
+    let out = cmd
         .args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"])
         .arg(path)
         .stdin(Stdio::null())
@@ -596,7 +1204,9 @@ pub fn duration(path: &std::path::Path) -> Option<f64> {
 
 /// One frame of a movie at `t` seconds, as JPEG (Format > Movie > Poster Frame).
 pub fn frame_jpeg(path: &std::path::Path, t: f64) -> Option<Vec<u8>> {
-    let out = Command::new("ffmpeg")
+    let mut cmd = Command::new(resolve_tool("ffmpeg"));
+    crate::no_console(&mut cmd);
+    let out = cmd
         .args(["-v", "error", "-ss", &format!("{t:.3}"), "-i"])
         .arg(path)
         .args(["-frames:v", "1", "-f", "image2", "-c:v", "mjpeg", "-q:v", "3", "-"])
@@ -609,7 +1219,9 @@ pub fn frame_jpeg(path: &std::path::Path, t: f64) -> Option<Vec<u8>> {
 
 /// Picture size of a movie's video stream (ffprobe).
 pub fn video_size(path: &std::path::Path) -> Option<(f32, f32)> {
-    let out = Command::new("ffprobe")
+    let mut cmd = Command::new(resolve_tool("ffprobe"));
+    crate::no_console(&mut cmd);
+    let out = cmd
         .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0"])
         .arg(path)
         .stdin(Stdio::null())
@@ -906,5 +1518,212 @@ pub mod web {
             return false;
         }
         (u.contains("youtube.com/watch?") && u.contains("v=")) || u.contains("youtu.be/") || u.contains("youtube.com/shorts/") || u.contains("youtube.com/embed/") || (u.contains("vimeo.com/") && u.rsplit('/').next().is_some_and(|t| t.chars().next().is_some_and(|c| c.is_ascii_digit())))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_tool_prefers_env_dir() {
+        let dir = std::env::temp_dir().join(format!("kn-ui-test-env-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let exe_name = if cfg!(target_os = "windows") { "ffmpeg.exe" } else { "ffmpeg" };
+        let file = dir.join(exe_name);
+        std::fs::write(&file, b"stub").unwrap();
+        let got = resolve_tool_with("ffmpeg", Some(&dir), None);
+        assert_eq!(got, file);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_tool_falls_back_to_exe_bin() {
+        let dir = std::env::temp_dir().join(format!("kn-ui-test-exe-{}", std::process::id()));
+        let bin = dir.join("bin");
+        let _ = std::fs::create_dir_all(&bin);
+        let exe_name = if cfg!(target_os = "windows") { "ffprobe.exe" } else { "ffprobe" };
+        let file = bin.join(exe_name);
+        std::fs::write(&file, b"stub").unwrap();
+        let got = resolve_tool_with("ffprobe", None, Some(&dir));
+        assert_eq!(got, file);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_tool_falls_back_to_path() {
+        let got = resolve_tool_with("ffplay", None, None);
+        assert_eq!(got, PathBuf::from("ffplay"));
+    }
+
+    #[test]
+    fn parse_hw_caps_detects_nvidia_and_marks_unverified_vendors() {
+        let hw = "Hardware acceleration methods:\ncuda\nd3d11va\n";
+        let enc = "Encoders:\n V....D av1_nvenc            NVIDIA NVENC av1 encoder\n V....D h264_nvenc           NVIDIA NVENC H.264 encoder\n V....D av1_amf              AMD AMF AV1 encoder\n V....D h264_qsv             H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 (Intel Quick Sync Video acceleration)\n V....D libx264              libx264 H.264\n";
+        let caps = parse_hw_caps(Some(PathBuf::from("ffmpeg.exe")), hw, enc);
+        assert!(caps.has_cuda);
+        assert!(caps.has_d3d11va);
+        assert!(caps.has_av1_nvenc);
+        assert!(caps.has_h264_nvenc);
+        assert!(caps.has_av1_amf);
+        assert!(caps.has_h264_qsv);
+        assert!(caps.has_libx264);
+        assert_eq!(caps.summary(), "ffmpeg's graphics card encoders: NVIDIA (AV1, H.264), Intel (H.264), AMD (AV1)");
+        assert_eq!(parse_hw_caps(None, "", "").summary(), "ffmpeg not found");
+    }
+
+    #[test]
+    fn parse_hw_caps_handles_empty_output() {
+        let caps = parse_hw_caps(None, "", "");
+        assert!(!caps.has_cuda);
+        assert!(!caps.has_av1_nvenc);
+        assert!(caps.hwaccels.is_empty());
+        assert!(caps.encoders.is_empty());
+    }
+
+    #[test]
+    fn video_decode_args_and_fallback() {
+        assert_eq!(VideoHwMode::from_key("auto"), VideoHwMode::Auto);
+        assert_eq!(VideoHwMode::from_key("d3d11va"), VideoHwMode::D3d11va);
+        assert_eq!(VideoHwMode::from_key("cuda"), VideoHwMode::Cuda);
+        assert_eq!(VideoHwMode::from_key("software"), VideoHwMode::Software);
+        assert_eq!(VideoHwMode::from_key("unknown"), VideoHwMode::Auto);
+
+        let caps = HwMediaCaps { has_d3d11va: true, has_cuda: true, ..Default::default() };
+        if cfg!(target_os = "windows") {
+            assert_eq!(hwaccel_args_for_mode(VideoHwMode::Auto, Some(&caps), true), vec!["-hwaccel", "d3d11va"]);
+            assert_eq!(hwaccel_args_for_mode(VideoHwMode::Cuda, Some(&caps), true), vec!["-hwaccel", "cuda"]);
+            assert!(hwaccel_args_for_mode(VideoHwMode::Software, Some(&caps), true).is_empty());
+            assert!(hwaccel_args_for_mode(VideoHwMode::Auto, Some(&caps), false).is_empty());
+        } else {
+            assert!(hwaccel_args_for_mode(VideoHwMode::Auto, Some(&caps), true).is_empty());
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_process_suspend_resume() {
+        let mut cmd = Command::new("cmd");
+        crate::no_console(&mut cmd);
+        let mut child = cmd
+            .args(["/C", "ping -n 4 127.0.0.1 >nul"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn dummy cmd");
+        let pid = child.id();
+        assert!(set_process_suspended(pid, true));
+        assert!(set_process_suspended(pid, false));
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn parse_dshow_cameras_reads_physical_and_virtual_cameras() {
+        let stderr = r#"
+[dshow @ 000001] "Integrated Camera" (video)
+[dshow @ 000001]   Alternative name "@device_pnp_\\?\usb#vid_04f2"
+[dshow @ 000001] "Camera (NVIDIA Broadcast)" (video)
+[dshow @ 000001] "OBS Virtual Camera" (video)
+[dshow @ 000001] "Immersed Webcam" (video)
+[dshow @ 000001] "Microphone (Realtek)" (audio)
+"#;
+        let cams = parse_dshow_cameras(stderr);
+        assert_eq!(cams.len(), 4);
+        assert_eq!(cams[0].0, "Integrated Camera");
+        assert_eq!(cams[1].0, "Camera (NVIDIA Broadcast)");
+        assert_eq!(cams[2].0, "OBS Virtual Camera");
+        assert_eq!(cams[3].0, "Immersed Webcam");
+
+        let legacy = "[dshow @ 01] DirectShow video devices\n[dshow @ 01]  \"OBS Virtual Camera\"\n[dshow @ 01] DirectShow audio devices\n[dshow @ 01]  \"Mic\"\n";
+        assert_eq!(parse_dshow_cameras(legacy), vec![("OBS Virtual Camera".into(), "OBS Virtual Camera".into())]);
+    }
+
+    fn make_test_bmp(w: u32, h: i32, bpp: u16, rgb_pixels: &[[u8; 3]]) -> Vec<u8> {
+        let bh = h.unsigned_abs();
+        let bytes_per_px = (bpp / 8) as usize;
+        let row_stride = (w as usize * bytes_per_px + 3) & !3;
+        let payload_len = row_stride * bh as usize;
+        let file_size = 54 + payload_len;
+        let mut out = vec![0u8; file_size];
+        out[0] = b'B';
+        out[1] = b'M';
+        out[2..6].copy_from_slice(&(file_size as u32).to_le_bytes());
+        out[10..14].copy_from_slice(&54u32.to_le_bytes());
+        out[14..18].copy_from_slice(&40u32.to_le_bytes());
+        out[18..22].copy_from_slice(&(w as i32).to_le_bytes());
+        out[22..26].copy_from_slice(&h.to_le_bytes());
+        out[26..28].copy_from_slice(&1u16.to_le_bytes());
+        out[28..30].copy_from_slice(&bpp.to_le_bytes());
+        let top_down = h < 0;
+        for y in 0..bh as usize {
+            let dst_y = if top_down { y } else { bh as usize - 1 - y };
+            for x in 0..w as usize {
+                let [r, g, b] = rgb_pixels[y * w as usize + x];
+                let off = 54 + dst_y * row_stride + x * bytes_per_px;
+                out[off] = b;
+                out[off + 1] = g;
+                out[off + 2] = r;
+                if bytes_per_px == 4 {
+                    out[off + 3] = 0; // should be forced to 255 on decode
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn bmp_frame_decodes_bottom_up_bgr24_with_opaque_alpha() {
+        // 3x2 (odd width tests 4-byte row padding)
+        let pixels = [
+            [10, 20, 30], [40, 50, 60], [70, 80, 90],
+            [11, 22, 33], [44, 55, 66], [77, 88, 99],
+        ];
+        let bmp = make_test_bmp(3, 2, 24, &pixels);
+        let mut cursor = std::io::Cursor::new(bmp);
+        let (mut raw, mut rgba) = (Vec::new(), Vec::new());
+        assert_eq!(read_bmp_frame(&mut cursor, 3, 2, &mut raw, &mut rgba), Some((3, 2)));
+        assert_eq!(&rgba[0..4], &[10, 20, 30, 255]);
+        assert_eq!(&rgba[12..16], &[11, 22, 33, 255]);
+        assert_eq!(&rgba[20..24], &[77, 88, 99, 255]);
+    }
+
+    #[test]
+    fn bmp_frame_decodes_top_down_and_bgra32() {
+        let pixels = [[200, 100, 50], [1, 2, 3]];
+        let bmp = make_test_bmp(2, -1, 32, &pixels);
+        let mut cursor = std::io::Cursor::new(bmp);
+        let (mut raw, mut rgba) = (Vec::new(), Vec::new());
+        assert_eq!(read_bmp_frame(&mut cursor, 2, 1, &mut raw, &mut rgba), Some((2, 1)));
+        assert_eq!(rgba, vec![200, 100, 50, 255, 1, 2, 3, 255]);
+    }
+
+    #[test]
+    fn bmp_frame_resyncs_past_dshow_stdout_junk_and_fake_bm() {
+        let pixels = [[12, 34, 56], [78, 90, 123]];
+        let bmp = make_test_bmp(2, 1, 24, &pixels);
+        let mut stream = b"junk\x00BM\x01\x02\x03\x04more_junk".to_vec();
+        stream.extend_from_slice(&bmp);
+        let mut cursor = std::io::Cursor::new(stream);
+        let (mut raw, mut rgba) = (Vec::new(), Vec::new());
+        assert_eq!(read_bmp_frame(&mut cursor, 2, 1, &mut raw, &mut rgba), Some((2, 1)));
+        assert_eq!(rgba, vec![12, 34, 56, 255, 78, 90, 123, 255]);
+    }
+
+    #[test]
+    fn bmp_frame_reads_multiple_consecutive_frames() {
+        let f1 = make_test_bmp(1, 1, 24, &[[255, 0, 0]]);
+        let f2 = make_test_bmp(1, 1, 24, &[[0, 255, 0]]);
+        let mut stream = Vec::new();
+        stream.extend_from_slice(&f1);
+        stream.extend_from_slice(&f2);
+        let mut cursor = std::io::Cursor::new(stream);
+        let (mut raw, mut rgba) = (Vec::new(), Vec::new());
+        assert_eq!(read_bmp_frame(&mut cursor, 1, 1, &mut raw, &mut rgba), Some((1, 1)));
+        assert_eq!(rgba, vec![255, 0, 0, 255]);
+        assert_eq!(read_bmp_frame(&mut cursor, 1, 1, &mut raw, &mut rgba), Some((1, 1)));
+        assert_eq!(rgba, vec![0, 255, 0, 255]);
+        assert_eq!(read_bmp_frame(&mut cursor, 1, 1, &mut raw, &mut rgba), None);
     }
 }

@@ -1816,6 +1816,7 @@ dependencies = [
  "web-sys",
  "web-time",
  "window-vibrancy",
+ "windows-sys 0.61.2",
  "winit",
  "wl-clipboard-rs",
  "zip",

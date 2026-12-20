@@ -719,9 +719,13 @@ mod bundled_tests {
         let mut f = Fonts::new();
         assert!(f.families().iter().any(|n| n == "Carlito") && f.families().iter().any(|n| n == "Caladea"));
         f.word = true;
-        assert_eq!(f.choose("Calibri", false, false).family, "Carlito");
-        assert_eq!(f.choose("Calibri-Bold", true, false).family, "Carlito");
-        assert_eq!(f.choose("Cambria", false, true).family, "Caladea");
+        if !f.has_family("Calibri") {
+            assert_eq!(f.choose("Calibri", false, false).family, "Carlito");
+            assert_eq!(f.choose("Calibri-Bold", true, false).family, "Carlito");
+        }
+        if !f.has_family("Cambria") {
+            assert_eq!(f.choose("Cambria", false, true).family, "Caladea");
+        }
         // Arial and co. in the font menu, drawn with the bundled Liberation copies
         let menu = f.menu_families();
         assert!(["Arial", "Times New Roman", "Courier New"].iter().all(|n| menu.iter().any(|m| m == n)), "{menu:?}");
