@@ -818,6 +818,13 @@ mod stand_in_tests {
 
 /// A matched stand-in's font file by PostScript name ("Verdun-Bold"): for apps that draw text
 /// themselves (Post's mail view) and want the same metric-matched faces the renderer uses.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn matched_font(ps_name: &str) -> Option<&'static [u8]> {
     crate::fonts_matched::MATCHED.iter().find(|(n, _)| *n == ps_name).map(|(_, b)| *b)
+}
+
+/// (the web build fetches the matched faces instead: none built in)
+#[cfg(target_arch = "wasm32")]
+pub fn matched_font(_ps_name: &str) -> Option<&'static [u8]> {
+    None
 }
