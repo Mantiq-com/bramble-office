@@ -270,7 +270,13 @@ fn web_video_panel(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
 /// Format > Live Video: which camera it shows, and the preview on the slide while editing.
 fn live_video_panel(app: &mut App, ui: &mut egui::Ui) {
     section(ui, "Live Video");
-    ui.label(theme::bold("Source"));
+    ui.horizontal(|ui| {
+        ui.label(theme::bold("Source"));
+        // (Windows: the camera list comes from ffmpeg once; again after plugging one in)
+        if cfg!(target_os = "windows") && ui.small_button("Refresh").clicked() {
+            crate::media::refresh_cameras();
+        }
+    });
     let cams = crate::media::cameras();
     let cur = crate::media::camera_device();
     let name = cams.iter().find(|(d, _)| *d == cur).map(|(_, n)| n.clone()).unwrap_or_else(|| if cams.is_empty() { "No Camera".into() } else { cur.clone() });
@@ -295,6 +301,46 @@ fn live_video_panel(app: &mut App, ui: &mut egui::Ui) {
         if !on {
             app.live_cam = None;
         }
+    }
+    // (#33) how every live video shows the camera; kept in Settings, the document is unchanged
+    section(ui, "Appearance");
+    let s = &mut app.settings;
+    let mut changed = theme::checkbox(ui, &mut s.live_mirror, "Mirror").changed();
+    ui.label(theme::bold("Zoom"));
+    ui.horizontal(|ui| {
+        let mut z = f64::from(s.live_zoom);
+        let slider = ui.add_sized([ui.available_width() - 90.0, 20.0], egui::Slider::new(&mut z, 1.0..=3.0).show_value(false));
+        let stepped = theme::stepper(ui, &mut z, 0.1, 1.0..=3.0, "×", 1);
+        if slider.changed() || stepped {
+            s.live_zoom = z as f32;
+            changed = true;
+        }
+    });
+    ui.label(theme::bold("Mask"));
+    let masks = [("rect", "Rectangle"), ("rounded", "Rounded Rectangle"), ("circle", "Circle")];
+    let cur = masks.iter().find(|m| m.0 == s.live_mask).map(|m| m.1).unwrap_or("Rectangle");
+    theme::combo("live-mask").selected_text(cur).width(ui.available_width()).show_ui(ui, |ui| {
+        for (key, name) in masks {
+            if ui.selectable_label(s.live_mask == key, name).clicked() && s.live_mask != key {
+                s.live_mask = key.into();
+                changed = true;
+            }
+        }
+    });
+    if s.live_mask == "rounded" {
+        ui.label(theme::bold("Corner Radius"));
+        ui.horizontal(|ui| {
+            let mut r = f64::from(s.live_corner_radius);
+            let slider = ui.add_sized([ui.available_width() - 90.0, 20.0], egui::Slider::new(&mut r, 0.0..=50.0).show_value(false));
+            let stepped = theme::stepper(ui, &mut r, 1.0, 0.0..=50.0, "%", 0);
+            if slider.changed() || stepped {
+                s.live_corner_radius = r.round() as u8;
+                changed = true;
+            }
+        });
+    }
+    if changed {
+        s.save();
     }
 }
 

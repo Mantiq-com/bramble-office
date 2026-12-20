@@ -65,6 +65,7 @@ mod spell;
 mod inspector;
 mod links;
 mod media;
+mod motion_gpu;
 mod menus;
 mod navigator;
 mod objectlist;
@@ -146,6 +147,8 @@ pub fn run() -> eframe::Result {
             // KN_SIZE=WxH (automated checks): the window's starting size
             .with_inner_size(std::env::var("KN_SIZE").ok().and_then(|v| v.split_once('x').and_then(|(w, h)| Some([w.parse::<f32>().ok()?, h.parse::<f32>().ok()?]))).unwrap_or([1440.0, 900.0]))
             .with_min_inner_size([800.0, 500.0]),
+        // Settings > Performance: which graphics card and system
+        wgpu_options: kn_ui::gpu::wgpu_options(&startup.gpu_power, &startup.gpu_backend),
         ..Default::default()
     };
     // Android: the activity the app runs in, drawn opaque

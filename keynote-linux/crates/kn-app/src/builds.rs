@@ -1871,6 +1871,152 @@ impl Group {
     }
 }
 
+/// Format > Live Video > Appearance > Mask (#33).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum LiveVideoMask {
+    #[default]
+    Rect,
+    Rounded,
+    Circle,
+}
+
+/// Format > Live Video > Appearance (#33): mirrored, zoomed in (1 to 3), masked; `corner_radius`
+/// is the rounded mask's corner as a part of the shorter side (0 to 0.5). Kept in settings.txt.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct LiveVideoStyle {
+    pub mirror: bool,
+    pub zoom: f32,
+    pub mask: LiveVideoMask,
+    pub corner_radius: f32,
+}
+
+impl Default for LiveVideoStyle {
+    fn default() -> Self {
+        Self { mirror: false, zoom: 1.0, mask: LiveVideoMask::Rect, corner_radius: 0.15 }
+    }
+}
+
+/// The mask's outline in a w x h object (its own coordinates), convex, clockwise.
+pub fn live_video_polygon(w: f32, h: f32, style: LiveVideoStyle) -> Vec<Vec2> {
+    match style.mask {
+        LiveVideoMask::Rect => vec![vec2(0.0, 0.0), vec2(w, 0.0), vec2(w, h), vec2(0.0, h)],
+        LiveVideoMask::Circle => {
+            const N: usize = 64;
+            let cx = w * 0.5;
+            let cy = h * 0.5;
+            let rad = 0.5 * w.min(h);
+            (0..N)
+                .map(|i| {
+                    let a = i as f32 * TAU / N as f32;
+                    vec2(cx + rad * a.cos(), cy + rad * a.sin())
+                })
+                .collect()
+        }
+        LiveVideoMask::Rounded => {
+            let rad = style.corner_radius.clamp(0.0, 0.5) * w.min(h);
+            if rad <= 0.5 {
+                return vec![vec2(0.0, 0.0), vec2(w, 0.0), vec2(w, h), vec2(0.0, h)];
+            }
+            use std::f32::consts::{FRAC_PI_2, PI};
+            const SEG: usize = 10;
+            let corners = [
+                (w - rad, rad, -FRAC_PI_2, 0.0),
+                (w - rad, h - rad, 0.0, FRAC_PI_2),
+                (rad, h - rad, FRAC_PI_2, PI),
+                (rad, rad, PI, PI + FRAC_PI_2),
+            ];
+            let mut pts = Vec::with_capacity(4 * SEG);
+            for (cx, cy, a0, a1) in corners {
+                for s in 0..SEG {
+                    let t = s as f32 / SEG as f32;
+                    let a = a0 + (a1 - a0) * t;
+                    pts.push(vec2(cx + rad * a.cos(), cy + rad * a.sin()));
+                }
+            }
+            pts
+        }
+    }
+}
+
+/// Where in the camera picture (cw x ch) a point of the object (nx, ny: 0 to 1 across its rw x
+/// rh) is: the picture fills the object, cropped to its shape, then zoomed and mirrored.
+pub fn live_video_uv(nx: f32, ny: f32, rw: f32, rh: f32, cw: f32, ch: f32, style: LiveVideoStyle) -> Pos2 {
+    let cw = cw.max(1.0);
+    let ch = ch.max(1.0);
+    let k = (rw / cw).max(rh / ch);
+    let base_uw = (rw / (cw * k)).min(1.0);
+    let base_uh = (rh / (ch * k)).min(1.0);
+    let z = style.zoom.clamp(1.0, 3.0);
+    let (uw, uh) = (base_uw / z, base_uh / z);
+    let (u0, u1) = (0.5 - uw * 0.5, 0.5 + uw * 0.5);
+    let (v0, v1) = (0.5 - uh * 0.5, 0.5 + uh * 0.5);
+    let tx = if style.mirror { 1.0 - nx } else { nx };
+    pos2(u0 + (u1 - u0) * tx, v0 + (v1 - v0) * ny)
+}
+
+/// Draw the camera picture in a w x h object, masked (a fan of triangles from the centre),
+/// `to_screen` placing the object's own coordinates.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_live_video_local(
+    p: &Painter,
+    tex: TextureId,
+    tex_size: [usize; 2],
+    w: f32,
+    h: f32,
+    style: LiveVideoStyle,
+    alpha: f32,
+    to_screen: impl Fn(f32, f32) -> Pos2,
+) {
+    if w <= 0.0 || h <= 0.0 || alpha <= 0.002 {
+        return;
+    }
+    let pts = live_video_polygon(w, h, style);
+    if pts.len() < 3 {
+        return;
+    }
+    let (cw, ch) = (tex_size[0].max(1) as f32, tex_size[1].max(1) as f32);
+    let col = white(alpha);
+    let mut m = Mesh::with_texture(tex);
+    m.vertices.push(egui::epaint::Vertex {
+        pos: to_screen(w * 0.5, h * 0.5),
+        uv: live_video_uv(0.5, 0.5, w, h, cw, ch, style),
+        color: col,
+    });
+    for pt in &pts {
+        let nx = (pt.x / w).clamp(0.0, 1.0);
+        let ny = (pt.y / h).clamp(0.0, 1.0);
+        m.vertices.push(egui::epaint::Vertex {
+            pos: to_screen(pt.x, pt.y),
+            uv: live_video_uv(nx, ny, w, h, cw, ch, style),
+            color: col,
+        });
+    }
+    let n = pts.len() as u32;
+    for i in 0..n {
+        m.add_triangle(0, 1 + i, 1 + ((i + 1) % n));
+    }
+    p.add(egui::Shape::mesh(m));
+}
+
+/// A live video object in the show (as draw_movie, with the Appearance settings).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_live_video(p: &Painter, map: &Map, d: &Drawable, g: Geometry, x: &Xform, tex: TextureId, tex_size: [usize; 2], style: LiveVideoStyle) {
+    let c = g.center();
+    let center = pos2(c.x + x.dx, c.y + x.dy);
+    let (sw, sh) = (g.w * x.scale, g.h * x.scale);
+    let mut lk = Look::new(x.opacity.unwrap_or(d.opacity));
+    if g.hflip {
+        lk.sx = -1.0;
+    }
+    if g.vflip {
+        lk.sy = -1.0;
+    }
+    let angle = x.rot - g.angle.to_radians();
+    draw_live_video_local(p, tex, tex_size, sw, sh, style, lk.alpha, |lx, ly| {
+        map.pt(place(center, angle, &lk, vec2(lx - sw * 0.5, ly - sh * 0.5)))
+    });
+}
+
 /// Draw a state's live movie frames over its static texture.
 pub fn draw_movie(p: &Painter, map: &Map, d: &Drawable, g: Geometry, x: &Xform, tex: TextureId) {
     let c = g.center();
@@ -2006,5 +2152,36 @@ mod tests {
         let (kept, moving) = (dimmed(masked(&d, 0, 1), dim.unwrap()), dimmed(masked(&d, 1, 2), dim.unwrap()));
         assert!(alpha(&kept, 0) < alpha(&d, 0) * 0.5);
         assert_eq!(alpha(&moving, 1), alpha(&d, 1));
+    }
+
+    #[test]
+    fn live_video_uv_mirror_and_zoom() {
+        let base = LiveVideoStyle::default();
+        let left = live_video_uv(0.0, 0.5, 640.0, 360.0, 640.0, 360.0, base);
+        let right = live_video_uv(1.0, 0.5, 640.0, 360.0, 640.0, 360.0, base);
+        assert!((left.x - 0.0).abs() < 1e-5);
+        assert!((right.x - 1.0).abs() < 1e-5);
+
+        let mirrored = LiveVideoStyle { mirror: true, ..base };
+        let m_left = live_video_uv(0.0, 0.5, 640.0, 360.0, 640.0, 360.0, mirrored);
+        let m_right = live_video_uv(1.0, 0.5, 640.0, 360.0, 640.0, 360.0, mirrored);
+        assert!((m_left.x - 1.0).abs() < 1e-5);
+        assert!((m_right.x - 0.0).abs() < 1e-5);
+
+        let zoomed = LiveVideoStyle { zoom: 2.0, ..base };
+        let z_left = live_video_uv(0.0, 0.5, 640.0, 360.0, 640.0, 360.0, zoomed);
+        let z_right = live_video_uv(1.0, 0.5, 640.0, 360.0, 640.0, 360.0, zoomed);
+        assert!((z_left.x - 0.25).abs() < 1e-5);
+        assert!((z_right.x - 0.75).abs() < 1e-5);
+    }
+
+    #[test]
+    fn live_video_polygon_shapes() {
+        let rect = live_video_polygon(200.0, 100.0, LiveVideoStyle { mask: LiveVideoMask::Rect, ..Default::default() });
+        assert_eq!(rect.len(), 4);
+        let rounded = live_video_polygon(200.0, 100.0, LiveVideoStyle { mask: LiveVideoMask::Rounded, corner_radius: 0.2, ..Default::default() });
+        assert_eq!(rounded.len(), 40);
+        let circle = live_video_polygon(200.0, 100.0, LiveVideoStyle { mask: LiveVideoMask::Circle, ..Default::default() });
+        assert_eq!(circle.len(), 64);
     }
 }

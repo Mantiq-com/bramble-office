@@ -237,6 +237,10 @@ pub struct DocTab {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, files: Vec<PathBuf>) -> App {
+        // dynamic backgrounds on the graphics card (wgpu windows)
+        if let Some(rs) = &cc.wgpu_render_state {
+            crate::motion_gpu::init(rs);
+        }
         App::with_ctx(&cc.egui_ctx, files)
     }
 
@@ -864,6 +868,8 @@ impl App {
         self.fileops.untitled_name = t.untitled_name;
         // object caches are keyed by object ids, which differ between documents
         self.renderer.clear_caches();
+        // (the camera of the last document's live video let go)
+        self.live_cam = None;
         self.nav_scrolled_to = None;
         self.nav_drag = None;
     }
@@ -1776,6 +1782,9 @@ impl App {
     /// Play the slideshow (Play > In Window / In Fullscreen), or rehearse it: presenter display only.
     pub fn start_play(&mut self, from: usize, rehearse: bool) {
         self.commit_notes();
+        // the editor's live video preview lets the camera go: the show opens it itself (a camera
+        // opens once at a time)
+        self.live_cam = None;
         if self.doc.is_some() && !self.slides.is_empty() {
             // the show needs every picture at once (no grey stand-ins while they decode)
             self.renderer.set_async_images(false);
@@ -2377,6 +2386,9 @@ impl App {
 
 impl eframe::App for App {
     fn on_exit(&mut self) {
+        // players stop their ffmpeg processes (they would outlive the app)
+        self.live_cam = None;
+        self.play = None;
         crate::recovery::on_exit();
     }
 
@@ -2555,6 +2567,7 @@ impl eframe::App for App {
         crate::glass::native_blur(_frame, crate::glass::translucent_panes());
         let ctx = ui.ctx().clone();
         kn_ui::lite::detect(_frame);
+        kn_ui::gpu::note_adapter(_frame);
         kn_ui::begin_frame(&ctx);
         // (the custom theme's file edited: shown at once; its guide window)
         if kn_ui::usertheme::tick(&ctx) {

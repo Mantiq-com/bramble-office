@@ -779,12 +779,12 @@ fn hand_over_movies(play: &mut Play, next: Option<&SlideScene>) {
     });
 }
 
-fn video_frames(play: &mut Play, ctx: &egui::Context) -> HashMap<ObjId, egui::TextureId> {
+fn video_frames(play: &mut Play, ctx: &egui::Context) -> HashMap<ObjId, (egui::TextureId, [usize; 2])> {
     let mut out = HashMap::new();
     for p in &mut play.players {
         let id = p.drawable;
         if let Some(t) = p.texture(ctx) {
-            out.insert(id, t.id());
+            out.insert(id, (t.id(), t.size()));
         }
     }
     out
@@ -1061,7 +1061,8 @@ struct PView {
     rehearse: bool,
     /// Current state and live movie frames over it (for the presenter window).
     cur: Option<TextureHandle>,
-    movies: Vec<(egui::TextureId, kn_model::Drawable, builds::Xform)>,
+    movies: Vec<(egui::TextureId, [usize; 2], kn_model::Drawable, builds::Xform)>,
+    live_style: builds::LiveVideoStyle,
     slide_w: f32,
     /// Play > Customize Presenter Display: [current, next, notes, clock, timer, ready].
     show: [bool; 6],
@@ -1074,7 +1075,7 @@ struct PActions {
     reset: bool,
 }
 
-fn presenter_view(app: &App, play: &Play, scene: &SlideScene, frames: &HashMap<ObjId, egui::TextureId>) -> PView {
+fn presenter_view(app: &App, play: &Play, scene: &SlideScene, frames: &HashMap<ObjId, (egui::TextureId, [usize; 2])>) -> PView {
     let has_next_build = play.step < steps(scene);
     let next = if has_next_build {
         let to = play.cache.groups.get(&(play.index, play.step)).map(|g| g.to).unwrap_or(play.step + 1);
@@ -1087,7 +1088,7 @@ fn presenter_view(app: &App, play: &Play, scene: &SlideScene, frames: &HashMap<O
         .drawables
         .iter()
         .filter(|d| !st.hidden.contains(&d.id))
-        .filter_map(|d| frames.get(&d.id).map(|t| (*t, d.clone(), st.xform(d.id))))
+        .filter_map(|d| frames.get(&d.id).map(|&(t, sz)| (t, sz, d.clone(), st.xform(d.id))))
         .collect();
     PView {
         ready: play.anim.is_none(),
@@ -1104,6 +1105,7 @@ fn presenter_view(app: &App, play: &Play, scene: &SlideScene, frames: &HashMap<O
         next,
         cur: play.cache.states.get(&(play.index, play.step as u64)).cloned(),
         movies,
+        live_style: app.settings.live_video_style(),
         slide_w: scene.size.w,
         show: {
             let s = &app.settings;
@@ -1239,8 +1241,12 @@ fn show_presenter_window(ctx: &egui::Context, shared: &std::sync::Arc<std::sync:
                 p.image(t.id(), r, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
             }
             let map = Map::new(r, view.slide_w);
-            for (tex, d, x) in &view.movies {
-                builds::draw_movie(p, &map, d, d.geom, x, *tex);
+            for (tex, sz, d, x) in &view.movies {
+                if matches!(&d.kind, DrawableKind::Movie(m) if m.live) {
+                    builds::draw_live_video(p, &map, d, d.geom, x, *tex, *sz, view.live_style);
+                } else {
+                    builds::draw_movie(p, &map, d, d.geom, x, *tex);
+                }
             }
         };
         let act = presenter_ui(ui, &view, &mut draw);
@@ -1257,23 +1263,23 @@ fn show_presenter_window(ctx: &egui::Context, shared: &std::sync::Arc<std::sync:
 // ------------------------------------------------------------------ frame
 
 /// A dynamic background, animated, filling `rect`.
-fn motion_texture(app: &mut App, ctx: &egui::Context, rect: Rect, mb: &kn_model::motionbg::MotionBg) -> TextureHandle {
+fn motion_texture(app: &mut App, ctx: &egui::Context, rect: Rect, mb: &kn_model::motionbg::MotionBg) -> egui::TextureId {
     // rendered (on a worker thread) at about 40 % of the screen size and scaled up smoothly
     let w = ((rect.width() * ctx.pixels_per_point()) / 2.5).clamp(480.0, 1280.0) as u32;
     let h = (w as f32 * rect.height() / rect.width().max(1.0)).round().max(2.0) as u32;
     let t = since(app.motion_clock).as_secs_f32();
     ctx.request_repaint();
-    app.motion_tex.get(ctx, mb, t, w, h)
+    app.motion_tex.get_id(ctx, mb, t, w, h)
 }
 
 fn draw_motion(app: &mut App, ctx: &egui::Context, painter: &egui::Painter, rect: Rect, mb: &kn_model::motionbg::MotionBg) {
     let tex = motion_texture(app, ctx, rect, mb);
-    painter.image(tex.id(), rect, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+    painter.image(tex, rect, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
     ctx.request_repaint();
 }
 
 /// Draw the show (running animation, or the current state with live movie frames) into `rect`.
-fn draw_slides(app: &mut App, play: &mut Play, ctx: &egui::Context, painter: &egui::Painter, rect: Rect, scene: &SlideScene, frames: &HashMap<ObjId, egui::TextureId>) {
+fn draw_slides(app: &mut App, play: &mut Play, ctx: &egui::Context, painter: &egui::Painter, rect: Rect, scene: &SlideScene, frames: &HashMap<ObjId, (egui::TextureId, [usize; 2])>) {
     let map = Map::new(rect, scene.size.w);
     match &play.anim {
         Some((Anim::Build { g, .. }, start)) => {
@@ -1282,7 +1288,7 @@ fn draw_slides(app: &mut App, play: &mut Play, ctx: &egui::Context, painter: &eg
             }
             let t = play.anim_time(*start);
             let sizes: HashMap<ObjId, egui::Vec2> = scene.drawables.iter().map(|d| (d.id, egui::vec2(d.geom.w, d.geom.h))).collect();
-            let mut video = |id: ObjId| frames.get(&id).map(|t| (*t, sizes.get(&id).copied().unwrap_or_default()));
+            let mut video = |id: ObjId| frames.get(&id).map(|(t, _)| (*t, sizes.get(&id).copied().unwrap_or_default()));
             g.draw(painter, &map, t, &mut video);
         }
         Some((Anim::Trans(tr), start)) => {
@@ -1293,7 +1299,7 @@ fn draw_slides(app: &mut App, play: &mut Play, ctx: &egui::Context, painter: &eg
             // each slide's own dynamic background travels with it
             let mut under = Vec::new();
             if let Some(mb) = &tr.to_live {
-                let bg = motion_texture(app, ctx, rect, mb).id();
+                let bg = motion_texture(app, ctx, rect, mb);
                 under.push((tr.to.id(), bg));
                 if let Some((_, ob, _)) = &tr.objs {
                     under.push((ob.base.id(), bg));
@@ -1325,9 +1331,13 @@ fn draw_slides(app: &mut App, play: &mut Play, ctx: &egui::Context, painter: &eg
                 let st = builds::state_at(scene, play.step);
                 let mut lowest = None;
                 for (z, d) in scene.drawables.iter().enumerate() {
-                    if let Some(tex) = frames.get(&d.id) {
+                    if let Some(&(tex, sz)) = frames.get(&d.id) {
                         if !st.hidden.contains(&d.id) {
-                            builds::draw_movie(painter, &map, d, d.geom, &st.xform(d.id), *tex);
+                            if matches!(&d.kind, DrawableKind::Movie(m) if m.live) {
+                                builds::draw_live_video(painter, &map, d, d.geom, &st.xform(d.id), tex, sz, app.settings.live_video_style());
+                            } else {
+                                builds::draw_movie(painter, &map, d, d.geom, &st.xform(d.id), tex);
+                            }
                             lowest.get_or_insert(z);
                         }
                     }
@@ -2010,7 +2020,8 @@ fn finish_narration(app: &mut App, mut n: Narration) {
     }
     let mov = n.wav.with_extension("mov");
     let _ = std::fs::remove_file(&mov);
-    let mut c = std::process::Command::new("ffmpeg");
+    let mut c = std::process::Command::new(kn_ui::media::resolve_tool("ffmpeg"));
+    kn_ui::no_console(&mut c);
     c.args(["-y", "-loglevel", "error"]);
     if n.wav.metadata().is_ok_and(|m| m.len() > 64) {
         c.arg("-i").arg(&n.wav);

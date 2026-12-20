@@ -79,6 +79,25 @@ pub struct Settings {
     /// Reduce visual effects: flat glass, no soft shadows or animations (on by itself where the
     /// processor draws the graphics).
     pub reduce_effects: bool,
+    /// Settings > Performance (#33): the graphics card wanted ("auto", "high", "low") and, on
+    /// Windows, the graphics system ("auto", "dx12", "vulkan", "gl"); both take effect the next
+    /// time Keydeck starts.
+    pub gpu_power: String,
+    pub gpu_backend: String,
+    /// Dynamic backgrounds drawn by the graphics card (motion_gpu), else by the processor.
+    pub gpu_motion_bg: bool,
+    /// Movies decoded by the graphics card (Windows): "auto", "d3d11va", "cuda", "software".
+    pub video_hw_accel: String,
+    /// Movie export: the codec (export::Codec key) and who encodes it (export::Encoder key).
+    pub export_codec: String,
+    pub export_encoder: String,
+    /// Format > Live Video > Appearance: mirrored, zoom (1 to 3), mask ("rect", "rounded",
+    /// "circle") and the rounded mask's corner (percent of the shorter side). Kept here, not in
+    /// the document (Keynote's files have no place for them).
+    pub live_mirror: bool,
+    pub live_zoom: f32,
+    pub live_mask: String,
+    pub live_corner_radius: u8,
     /// Settings > Shortcuts: the menu commands' custom shortcuts.
     pub keys: kn_ui::keys::Bindings,
 }
@@ -131,6 +150,16 @@ impl Default for Settings {
             classic_look: false,
             toolbar_shown: true,
             reduce_effects: false,
+            gpu_power: "auto".into(),
+            gpu_backend: "auto".into(),
+            gpu_motion_bg: true,
+            video_hw_accel: "auto".into(),
+            export_codec: "h264".into(),
+            export_encoder: "software".into(),
+            live_mirror: false,
+            live_zoom: 1.0,
+            live_mask: "rect".into(),
+            live_corner_radius: 15,
             keys: kn_ui::keys::Bindings::default(),
         }
     }
@@ -143,7 +172,7 @@ fn path() -> Option<PathBuf> {
 
 impl Settings {
     /// Every on/off setting with its name in settings.txt.
-    fn flags(&mut self) -> [(&'static str, &mut bool); 33] {
+    fn flags(&mut self) -> [(&'static str, &mut bool); 35] {
         [
             ("reduce_effects", &mut self.reduce_effects),
             ("classic_look", &mut self.classic_look),
@@ -178,20 +207,40 @@ impl Settings {
             ("pd_timer", &mut self.pd_timer),
             ("pd_ready", &mut self.pd_ready),
             ("toolbar_shown", &mut self.toolbar_shown),
+            ("gpu_motion_bg", &mut self.gpu_motion_bg),
+            ("live_mirror", &mut self.live_mirror),
         ]
     }
 
     pub fn load() -> Settings {
-        let mut s = Settings::default();
         #[cfg(target_arch = "wasm32")]
-        let Some(text) = kn_ui::web::storage::get("bramble.keydeck.settings") else { return s };
+        let Some(text) = kn_ui::web::storage::get("bramble.keydeck.settings") else { return Settings::default() };
         #[cfg(not(target_arch = "wasm32"))]
-        let Some(text) = path().and_then(|p| std::fs::read_to_string(p).ok()) else { return s };
+        let Some(text) = path().and_then(|p| std::fs::read_to_string(p).ok()) else { return Settings::default() };
+        Settings::parse(&text)
+    }
+
+    /// settings.txt's lines (unknown names and values left at their defaults).
+    fn parse(text: &str) -> Settings {
+        let mut s = Settings::default();
+        // a value from a fixed list, else the default
+        let one_of = |v: &str, list: &[&str], default: &str| -> String { if list.contains(&v) { v } else { default }.to_string() };
         for line in text.lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
             let (k, v) = (k.trim(), v.trim());
             if s.keys.read(k, v) {
                 continue;
+            }
+            match k {
+                "gpu_power" => s.gpu_power = one_of(v, &["auto", "high", "low"], "auto"),
+                "gpu_backend" => s.gpu_backend = one_of(v, &["auto", "dx12", "vulkan", "gl"], "auto"),
+                "video_hw_accel" => s.video_hw_accel = one_of(v, &["auto", "d3d11va", "cuda", "software"], "auto"),
+                "export_codec" => s.export_codec = crate::export::Codec::from_key(v).key().into(),
+                "export_encoder" => s.export_encoder = one_of(v, &["software", "auto", "nvenc", "qsv", "amf"], "software"),
+                "live_zoom" => s.live_zoom = v.parse::<f32>().ok().filter(|z| z.is_finite()).unwrap_or(1.0).clamp(1.0, 3.0),
+                "live_mask" => s.live_mask = one_of(v, &["rect", "rounded", "circle"], "rect"),
+                "live_corner_radius" => s.live_corner_radius = v.parse().unwrap_or(15).min(50),
+                _ => {}
             }
             if k == "author_color" {
                 s.author_color = v.parse().unwrap_or(0).min(9);
@@ -242,19 +291,7 @@ impl Settings {
     }
 
     pub fn save(&self) {
-        let mut me = self.clone();
-        let mut text: String = me.flags().iter().map(|(k, v)| format!("{k}={}\n", **v)).collect();
-        text.push_str(&format!("ruler_units={}\n", self.ruler_units));
-        text.push_str(&format!("ui_scale={}\n", self.ui_scale));
-        text.push_str(&format!("ui_layout={}\n", self.ui_layout));
-        text.push_str(&format!("toolbar_background={}\n", self.toolbar_background));
-        text.push_str(&format!("author_color={}\n", self.author_color));
-        text.push_str(&format!("toolbar_items={}\n", self.toolbar_items));
-        text.push_str(&format!("camera={}\n", self.camera));
-        text.push_str(&format!("saved_colors={}\n", self.saved_colors));
-        text.push_str(&format!("toolbar_mode={}\n", self.toolbar_mode));
-        text.push_str(&format!("color_theme={}\n", self.color_theme));
-        text.push_str(&self.keys.to_text());
+        let text = self.to_text();
         #[cfg(target_arch = "wasm32")]
         {
             kn_ui::web::storage::set("bramble.keydeck.settings", &text);
@@ -267,6 +304,41 @@ impl Settings {
             }
             let _ = std::fs::write(p, text);
         }
+    }
+
+    /// Format > Live Video > Appearance, for drawing.
+    pub fn live_video_style(&self) -> crate::builds::LiveVideoStyle {
+        let mask = match self.live_mask.as_str() {
+            "rounded" => crate::builds::LiveVideoMask::Rounded,
+            "circle" => crate::builds::LiveVideoMask::Circle,
+            _ => crate::builds::LiveVideoMask::Rect,
+        };
+        crate::builds::LiveVideoStyle { mirror: self.live_mirror, zoom: self.live_zoom.clamp(1.0, 3.0), mask, corner_radius: f32::from(self.live_corner_radius.min(50)) / 100.0 }
+    }
+
+    fn to_text(&self) -> String {
+        let mut me = self.clone();
+        let mut text: String = me.flags().iter().map(|(k, v)| format!("{k}={}\n", **v)).collect();
+        text.push_str(&format!("gpu_power={}\n", self.gpu_power));
+        text.push_str(&format!("gpu_backend={}\n", self.gpu_backend));
+        text.push_str(&format!("video_hw_accel={}\n", self.video_hw_accel));
+        text.push_str(&format!("export_codec={}\n", self.export_codec));
+        text.push_str(&format!("export_encoder={}\n", self.export_encoder));
+        text.push_str(&format!("live_zoom={:.2}\n", self.live_zoom.clamp(1.0, 3.0)));
+        text.push_str(&format!("live_mask={}\n", self.live_mask));
+        text.push_str(&format!("live_corner_radius={}\n", self.live_corner_radius.min(50)));
+        text.push_str(&format!("ruler_units={}\n", self.ruler_units));
+        text.push_str(&format!("ui_scale={}\n", self.ui_scale));
+        text.push_str(&format!("ui_layout={}\n", self.ui_layout));
+        text.push_str(&format!("toolbar_background={}\n", self.toolbar_background));
+        text.push_str(&format!("author_color={}\n", self.author_color));
+        text.push_str(&format!("toolbar_items={}\n", self.toolbar_items));
+        text.push_str(&format!("camera={}\n", self.camera));
+        text.push_str(&format!("saved_colors={}\n", self.saved_colors));
+        text.push_str(&format!("toolbar_mode={}\n", self.toolbar_mode));
+        text.push_str(&format!("color_theme={}\n", self.color_theme));
+        text.push_str(&self.keys.to_text());
+        text
     }
 }
 
@@ -290,8 +362,76 @@ pub fn apply(ctx: &egui::Context, s: &Settings) {
     crate::glass::set_translucent_panes(s.translucent_panes);
     crate::glass::set_classic(s.classic_look);
     kn_ui::lite::set_reduce_effects(s.reduce_effects);
+    crate::motion_gpu::set_enabled(s.gpu_motion_bg);
+    kn_ui::media::set_video_hw_mode(kn_ui::media::VideoHwMode::from_key(&s.video_hw_accel));
     crate::glass::set_toolbar_background(crate::glass::ToolbarBackground::from_key(&s.toolbar_background).unwrap_or(crate::glass::ToolbarBackground::Feathered));
     crate::theme::apply_appearance(ctx, s.dark);
+}
+
+/// Settings' last tab (after Sync, which the web version doesn't have).
+const PERFORMANCE_TAB: usize = if cfg!(target_arch = "wasm32") { 5 } else { 6 };
+
+/// A choice from a fixed list of (key, name), as a pop-up menu.
+fn key_combo(ui: &mut egui::Ui, id: &str, value: &mut String, choices: &[(&str, &str)]) {
+    let cur = choices.iter().find(|c| c.0 == value.as_str()).map(|c| c.1).unwrap_or(choices[0].1);
+    crate::theme::combo(id).selected_text(cur).show_ui(ui, |ui| {
+        for (key, name) in choices {
+            if ui.selectable_label(value.as_str() == *key, *name).clicked() {
+                *value = key.to_string();
+            }
+        }
+    });
+}
+
+/// Settings > Performance (#33): which graphics card Keydeck uses and what it does with it.
+fn performance_tab(ui: &mut egui::Ui, s: &mut Settings) {
+    let desktop = !cfg!(any(target_arch = "wasm32", target_os = "android"));
+    kn_ui::settings_grid(ui, "settings-performance", [16.0, 8.0], |ui| {
+        if desktop {
+            ui.label("Graphics card:");
+            ui.vertical(|ui| {
+                key_combo(ui, "gpu-power", &mut s.gpu_power, &[("auto", "Automatic"), ("high", "High performance (dedicated card)"), ("low", "Power saving (built-in graphics)")]);
+                if cfg!(target_os = "windows") {
+                    key_combo(ui, "gpu-backend", &mut s.gpu_backend, &[("auto", "Automatic"), ("dx12", "DirectX 12"), ("vulkan", "Vulkan"), ("gl", "OpenGL")]);
+                }
+                if let Some(a) = kn_ui::gpu::adapter() {
+                    ui.label(RichText::new(format!("Now: {a}")).small().weak());
+                }
+                ui.label(RichText::new("Takes effect the next time Keydeck starts.").small().weak());
+            });
+            ui.end_row();
+        }
+        ui.label("Dynamic backgrounds:");
+        ui.vertical(|ui| {
+            ui.checkbox(&mut s.gpu_motion_bg, "Draw them on the graphics card");
+            if s.gpu_motion_bg && !crate::motion_gpu::active() {
+                ui.label(RichText::new("The processor draws them on this computer.").small().weak());
+            }
+        });
+        ui.end_row();
+        if !desktop {
+            return;
+        }
+        if cfg!(target_os = "windows") {
+            ui.label("Movies:");
+            key_combo(ui, "video-hw", &mut s.video_hw_accel, &[("auto", "Decode on the graphics card when it can"), ("d3d11va", "DirectX (D3D11VA)"), ("cuda", "NVIDIA (CUDA)"), ("software", "Decode on the processor")]);
+            ui.end_row();
+        }
+        ui.label("Movie export:");
+        ui.vertical(|ui| {
+            let choices: Vec<(&str, &str)> = crate::export::Encoder::ALL.iter().map(|e| (e.1, e.2)).collect();
+            key_combo(ui, "export-encoder", &mut s.export_encoder, &choices);
+            kn_ui::media::start_hw_probe();
+            let line = kn_ui::media::hw_caps().map(|c| c.summary()).unwrap_or_else(|| "Asking ffmpeg…".into());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(line).small().weak());
+                if ui.small_button("Check Again").clicked() {
+                    kn_ui::media::refresh_hw_probe();
+                }
+            });
+        });
+        ui.end_row();
+    });
 }
 
 pub fn settings_window(app: &mut App, ctx: &egui::Context) {
@@ -305,10 +445,12 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
     let first = std::env::var("KN_SETTINGS_TAB").ok().and_then(|t| t.parse().ok()).unwrap_or(0);
     let mut tab = ctx.data(|d| d.get_temp::<usize>(egui::Id::unique("settings-tab"))).unwrap_or(first);
     // (always inside the window, scrolling when taller: small windows and phones)
-    kn_ui::fitted_window(ctx, "Settings", &mut open, 480.0, |ui| {
-        // Keynote's settings toolbar: General, Slideshow, Rulers, Remotes (and the suite's Sync)
-        ui.horizontal(|ui| {
-            for (i, name) in ["General", "Slideshow", "Rulers", "Remotes", "Shortcuts", #[cfg(not(target_arch = "wasm32"))] "Sync"].iter().enumerate() {
+    // (wide enough for the tabs on one line)
+    kn_ui::fitted_window(ctx, "Settings", &mut open, 600.0, |ui| {
+        // Keynote's settings toolbar: General, Slideshow, Rulers, Remotes (and the suite's Sync,
+        // and Performance)
+        ui.horizontal_wrapped(|ui| {
+            for (i, name) in ["General", "Slideshow", "Rulers", "Remotes", "Shortcuts", #[cfg(not(target_arch = "wasm32"))] "Sync", "Performance"].iter().enumerate() {
                 if ui.selectable_label(tab == i, RichText::new(*name).size(13.0)).clicked() {
                     tab = i;
                 }
@@ -434,6 +576,7 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
             }
             #[cfg(not(target_arch = "wasm32"))]
             5 => app.sync.settings_ui(ui),
+            PERFORMANCE_TAB => performance_tab(ui, s),
             _ => {
                 kn_ui::settings_grid(ui, "settings-rulers", [16.0, 8.0], |ui| {
                     ui.label("Ruler Units:");
@@ -513,4 +656,42 @@ pub fn help_window(app: &mut App, ctx: &egui::Context) {
         });
     });
     app.show_help = open;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn performance_and_live_video_settings_round_trip() {
+        let d = Settings::default();
+        assert_eq!((d.gpu_power.as_str(), d.gpu_backend.as_str(), d.export_codec.as_str(), d.export_encoder.as_str()), ("auto", "auto", "h264", "software"));
+        assert!(d.gpu_motion_bg);
+        let mut s = Settings::default();
+        s.gpu_power = "low".into();
+        s.gpu_backend = "vulkan".into();
+        s.gpu_motion_bg = false;
+        s.video_hw_accel = "cuda".into();
+        s.export_codec = "av1".into();
+        s.export_encoder = "nvenc".into();
+        s.live_mirror = true;
+        s.live_zoom = 2.25;
+        s.live_mask = "circle".into();
+        s.live_corner_radius = 28;
+        assert_eq!(Settings::parse(&s.to_text()), s);
+        // an older settings.txt: the defaults
+        assert_eq!(Settings::parse("dark=false\n").gpu_power, "auto");
+    }
+
+    #[test]
+    fn bad_values_fall_back() {
+        let s = Settings::parse("gpu_power=turbo\nexport_codec=prores\nexport_encoder=x\nlive_zoom=9.5\nlive_mask=star\nlive_corner_radius=99\nlive_zoom=NaN\n");
+        assert_eq!(s.gpu_power, "auto");
+        assert_eq!(s.export_codec, "h264");
+        assert_eq!(s.export_encoder, "software");
+        assert_eq!(s.live_zoom, 1.0);
+        assert_eq!(s.live_mask, "rect");
+        assert_eq!(s.live_corner_radius, 50);
+        assert_eq!(Settings::parse("live_zoom=9.5").live_zoom, 3.0);
+    }
 }

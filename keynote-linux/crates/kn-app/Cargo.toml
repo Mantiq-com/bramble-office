@@ -16,6 +16,8 @@ path = "src/main.rs"
 [dependencies]
 eframe = { version = "0.37.0", default-features = false, features = ["wgpu", "default_fonts"] }
 egui = "0.37"
+# motion_gpu.rs: the shader's parameters as bytes (already built for egui)
+bytemuck = { version = "1.25", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 kn-format = { path = "../kn-format" }
 kn-model = { path = "../kn-model" }
@@ -48,3 +50,7 @@ window-vibrancy = "0.6"
 
 [build-dependencies]
 winresource = "0.1.34"
+
+# motion_gpu.rs tests: waiting for wgpu (already built for eframe)
+[dev-dependencies]
+pollster = "1.0"

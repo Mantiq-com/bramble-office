@@ -596,6 +596,8 @@ pub struct MotionTex {
     priming: Option<kn_model::motionbg::MotionBg>,
     /// The frame now shown (kept to freeze it under an outgoing slide).
     last: Option<std::sync::Arc<ColorImage>>,
+    /// The last frame the graphics card drew instead (background, time, size).
+    gpu: Option<(kn_model::motionbg::MotionBg, f32, u32, u32)>,
 }
 
 type MotionReq = (kn_model::motionbg::MotionBg, f32, u32, u32);
@@ -706,6 +708,10 @@ impl MotionTex {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
+            // (the graphics card draws a new background's first frame at once)
+            if crate::motion_gpu::active() {
+                return;
+            }
             let Some((cur, _, w, h)) = &self.key else { return };
             if cur.looks_same(bg) || self.primed.iter().any(|p| p.0.looks_same(bg)) || self.priming.as_ref().is_some_and(|p| p.looks_same(bg)) {
                 return;
@@ -731,8 +737,28 @@ impl MotionTex {
         self.last = Some(img);
     }
 
+    /// The background to show, as [`MotionTex::get`]: drawn by the graphics card when it can
+    /// (motion_gpu), else by the processor.
+    pub fn get_id(&mut self, ctx: &egui::Context, bg: &kn_model::motionbg::MotionBg, t: f32, w: u32, h: u32) -> egui::TextureId {
+        // KN_MOTION_AT=seconds (automated checks): every dynamic background at that moment
+        static AT: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+        let t = AT.get_or_init(|| std::env::var("KN_MOTION_AT").ok().and_then(|v| v.parse().ok())).unwrap_or(t);
+        if let Some(id) = crate::motion_gpu::texture(ctx, bg, t, w, h) {
+            self.gpu = Some((bg.clone(), t, w, h));
+            return id;
+        }
+        self.gpu = None;
+        self.get(ctx, bg, t, w, h).id()
+    }
+
     /// A still copy of the frame now shown, if it is of `bg`.
     pub fn freeze(&self, ctx: &egui::Context, bg: &kn_model::motionbg::MotionBg) -> Option<TextureHandle> {
+        // drawn by the graphics card: the same frame drawn again by the processor, once
+        if let Some((gbg, t, w, h)) = self.gpu.as_ref().filter(|g| g.0.looks_same(bg)) {
+            let px = kn_render::motion::render(gbg, (t * 60.0).floor() / 60.0, *w, *h);
+            let img = egui::ColorImage::from_rgba_unmultiplied([*w as usize, *h as usize], &px);
+            return Some(ctx.load_texture("motion-bg-still", img, TextureOptions::LINEAR));
+        }
         let k = self.key.as_ref()?;
         let img = self.last.as_ref().filter(|_| k.0.looks_same(bg))?;
         Some(ctx.load_texture("motion-bg-still", egui::ImageData::Color(img.clone()), TextureOptions::LINEAR))

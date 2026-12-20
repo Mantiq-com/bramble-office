@@ -530,8 +530,8 @@ fn canvas_inner(app: &mut App, ui: &mut egui::Ui, scene: &SlideScene, view: &Vie
         let w = ((view.rect.width() * ppp) / 2.5).clamp(320.0, 1024.0) as u32;
         let h = (w as f32 * scene.size.h / scene.size.w).round().max(2.0) as u32;
         let t = if app.preview_motion { app.motion_clock.elapsed().as_secs_f32() } else { 0.0 };
-        let tex = app.motion_tex.get(&ctx, mb, t, w, h);
-        painter.image(tex.id(), view.rect, uv, Color32::WHITE);
+        let tex = app.motion_tex.get_id(&ctx, mb, t, w, h);
+        painter.image(tex, view.rect, uv, Color32::WHITE);
         if app.preview_motion {
             ctx.request_repaint();
         }
@@ -2764,26 +2764,22 @@ pub fn commit_cell(app: &mut App) {
 /// View > Show Live Video Preview: the camera in the slide's live video objects.
 fn live_video_preview(app: &mut App, ui: &mut egui::Ui, scene: &SlideScene, view: &View) {
     let lives: Vec<&kn_model::Drawable> = scene.drawables.iter().filter(|d| matches!(&d.kind, DrawableKind::Movie(m) if m.live)).collect();
+    // (no live video on this slide: the camera is let go, so its light goes off and the show or
+    // another app can open it)
     if !app.live_preview || lives.is_empty() {
-        if !app.live_preview {
-            app.live_cam = None;
-        }
+        app.live_cam = None;
         return;
     }
     let ctx = ui.ctx().clone();
     if app.live_cam.as_ref().is_none_or(|p| p.finished()) {
         app.live_cam = Some(crate::media::Player::camera(&ctx, lives[0].id, 640, 360));
     }
-    let Some(tex) = app.live_cam.as_mut().and_then(|p| p.texture(&ctx)).map(|t| t.id()) else { return };
+    let Some((tex, size)) = app.live_cam.as_mut().and_then(|p| p.texture(&ctx)).map(|t| (t.id(), t.size())) else { return };
+    // the camera picture fills each object, cropped to its shape, turned with it, with the
+    // Appearance settings (mirror, zoom, mask)
+    let style = app.settings.live_video_style();
     for d in lives {
-        let corners = [(0.0, 0.0), (d.geom.w, 0.0), (0.0, d.geom.h), (d.geom.w, d.geom.h)].map(|(x, y)| view.to_screen(d.geom.to_slide(Point::new(x, y))));
-        let r = Rect::from_points(&corners);
-        // the camera picture fills the object, cropped to its shape
-        let (cw, ch) = (640.0f32, 360.0f32);
-        let k = (r.width() / cw).max(r.height() / ch);
-        let (uw, uh) = ((r.width() / (cw * k)).min(1.0), (r.height() / (ch * k)).min(1.0));
-        let uv = Rect::from_center_size(egui::pos2(0.5, 0.5), vec2(uw, uh));
-        ui.painter().image(tex, r, uv, Color32::WHITE);
+        crate::builds::draw_live_video_local(ui.painter(), tex, size, d.geom.w, d.geom.h, style, d.opacity, |x, y| view.to_screen(d.geom.to_slide(Point::new(x, y))));
     }
     ctx.request_repaint();
 }

@@ -135,7 +135,9 @@ pub fn ui(app: &mut App, ctx: &egui::Context) {
                 if stop {
                     // a compressed copy (Keynote records AAC) when ffmpeg is there
                     let m4a = r.path.with_extension("m4a");
-                    let ok = std::process::Command::new("ffmpeg").args(["-v", "error", "-y", "-i"]).arg(&r.path).args(["-c:a", "aac", "-b:a", "128k"]).arg(&m4a).status().is_ok_and(|s| s.success());
+                    let mut cmd = std::process::Command::new(kn_ui::media::resolve_tool("ffmpeg"));
+                    kn_ui::no_console(&mut cmd);
+                    let ok = cmd.args(["-v", "error", "-y", "-i"]).arg(&r.path).args(["-c:a", "aac", "-b:a", "128k"]).arg(&m4a).stdin(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
                     let named = std::env::temp_dir().join(if ok { "Recording.m4a" } else { "Recording.wav" });
                     let _ = std::fs::rename(if ok { &m4a } else { &r.path }, &named);
                     app.insert_media_path(named);

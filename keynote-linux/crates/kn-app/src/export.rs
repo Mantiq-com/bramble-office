@@ -54,7 +54,7 @@ pub struct ExportState {
     /// Movie / GIF: play the show with its builds and transitions (else one still per slide).
     pub animated: bool,
     /// ffmpeg running in the background: (output, result).
-    encoding: Option<(PathBuf, Receiver<Result<(), String>>)>,
+    encoding: Option<(PathBuf, Receiver<Result<String, String>>)>,
     /// File > Print: export a PDF to a temporary file, then open it.
     print: bool,
     /// PowerPoint: slides as pictures (exactly as they look) instead of editable objects.
@@ -138,7 +138,8 @@ fn poll_encoding(app: &mut App, ctx: &egui::Context) {
     match rx.try_recv() {
         Ok(r) => {
             let msg = match &r {
-                Ok(()) => format!("Exported to {}", out.display()),
+                Ok(how) if how.is_empty() => format!("Exported to {}", out.display()),
+                Ok(how) => format!("Exported to {} ({how})", out.display()),
                 Err(e) => format!("Export failed: {e}"),
             };
             app.export.encoding = None;
@@ -186,6 +187,21 @@ fn dialog(app: &mut App, ctx: &egui::Context) {
                 ui.label("Go to next slide after:");
                 crate::theme::stepper32(ui, &mut e.seconds, 0.5, 0.5..=60.0, " s", 1);
             });
+            if e.format == Format::Movie {
+                // Keynote's Video Codec (H.264, HEVC; AV1 too here), remembered in Settings
+                ui.horizontal(|ui| {
+                    ui.label("Video codec:");
+                    let cur = Codec::from_key(&app.settings.export_codec);
+                    crate::theme::combo("export-codec").selected_text(cur.name()).show_ui(ui, |ui| {
+                        for (c, key, name) in Codec::ALL {
+                            if ui.selectable_label(c == cur, name).clicked() && c != cur {
+                                app.settings.export_codec = key.into();
+                                app.settings.save();
+                            }
+                        }
+                    });
+                });
+            }
             ui.checkbox(&mut e.animated, "Include builds and transitions");
             if e.animated {
                 ui.label(RichText::new("The show plays in the window while it is recorded; clicks come by themselves.").small().color(crate::theme::TEXT_DIM()));
@@ -479,9 +495,9 @@ fn tick(app: &mut App, ctx: &egui::Context) {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(dir) = job.frames.clone() {
         let (tx, rx) = channel();
-        let (format, out, secs) = (job.format, job.path.clone(), job.seconds);
+        let (format, out, secs, movie) = (job.format, job.path.clone(), job.seconds, MovieOptions::of(&app.settings));
         std::thread::spawn(move || {
-            let r = encode(format, &dir, &out, secs);
+            let r = encode(format, &dir, &out, secs, movie);
             let _ = std::fs::remove_dir_all(&dir);
             let _ = tx.send(r);
         });
@@ -545,9 +561,9 @@ pub fn finish_recording(app: &mut App, dir: PathBuf, out: PathBuf, format: Forma
             return;
         }
         let (tx, rx) = channel();
-        let o = out.clone();
+        let (o, movie) = (out.clone(), MovieOptions::of(&app.settings));
         std::thread::spawn(move || {
-            let r = encode_frames(format, &dir, &o, fps);
+            let r = encode_frames(format, &dir, &o, fps, movie);
             let _ = std::fs::remove_dir_all(&dir);
             let _ = tx.send(r);
         });
@@ -556,46 +572,197 @@ pub fn finish_recording(app: &mut App, dir: PathBuf, out: PathBuf, format: Forma
     }
 }
 
-/// Movie or GIF from the recorded frames f00000.png… at `fps`.
-fn encode_frames(format: Format, frames: &std::path::Path, out: &std::path::Path, fps: f32) -> Result<(), String> {
-    let input = frames.join("f%05d.png");
-    let rate = format!("{fps}");
-    let mut cmd = std::process::Command::new("ffmpeg");
-    cmd.args(["-y", "-loglevel", "error", "-framerate", &rate, "-i"]).arg(&input);
-    match format {
-        Format::Gif => {
-            cmd.args(["-vf", "split[a][b];[a]palettegen[p];[b][p]paletteuse", "-loop", "0"]);
-        }
-        _ => {
-            cmd.args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-movflags", "+faststart"]);
-        }
-    }
-    cmd.arg(out);
-    run_ffmpeg(cmd, std::time::Duration::from_secs(3600))
+/// Movie export's video codec (Keynote's Export > Movie > Video Codec), kept in Settings.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Codec {
+    H264,
+    Hevc,
+    Av1,
 }
 
-/// Movie (H.264 MP4) or animated GIF from numbered PNG frames, one per slide, with ffmpeg.
-fn encode(format: Format, frames: &std::path::Path, out: &std::path::Path, secs: f32) -> Result<(), String> {
-    let input = frames.join("f%04d.png");
-    let rate = format!("1/{secs}");
-    let mut cmd = std::process::Command::new("ffmpeg");
-    cmd.args(["-y", "-loglevel", "error", "-framerate", &rate, "-i"]).arg(&input);
-    match format {
-        Format::Gif => {
-            cmd.args(["-vf", "split[a][b];[a]palettegen[p];[b][p]paletteuse", "-loop", "0"]);
-        }
-        _ => {
-            cmd.args(["-c:v", "libx264", "-r", "30", "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-movflags", "+faststart"]);
+impl Codec {
+    pub const ALL: [(Codec, &'static str, &'static str); 3] = [(Codec::H264, "h264", "H.264"), (Codec::Hevc, "h265", "HEVC (H.265)"), (Codec::Av1, "av1", "AV1")];
+
+    pub fn from_key(k: &str) -> Codec {
+        Codec::ALL.iter().find(|c| c.1 == k).map(|c| c.0).unwrap_or(Codec::H264)
+    }
+    pub fn key(self) -> &'static str {
+        Codec::ALL.iter().find(|c| c.0 == self).map(|c| c.1).unwrap_or("h264")
+    }
+    pub fn name(self) -> &'static str {
+        Codec::ALL.iter().find(|c| c.0 == self).map(|c| c.2).unwrap_or("H.264")
+    }
+}
+
+/// Settings > Performance > Movie export: who encodes movies. The processor (the default, as
+/// before), or the graphics card through ffmpeg's NVIDIA (NVENC), Intel (Quick Sync) or AMD
+/// (AMF) encoders, falling back to the processor when the card can't.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Encoder {
+    Processor,
+    /// Whichever graphics card encoder ffmpeg has.
+    Auto,
+    Nvidia,
+    Intel,
+    Amd,
+}
+
+impl Encoder {
+    pub const ALL: [(Encoder, &'static str, &'static str); 5] = [
+        (Encoder::Processor, "software", "Processor"),
+        (Encoder::Auto, "auto", "Graphics card when there is one"),
+        (Encoder::Nvidia, "nvenc", "NVIDIA graphics card (NVENC)"),
+        (Encoder::Intel, "qsv", "Intel graphics (Quick Sync)"),
+        (Encoder::Amd, "amf", "AMD graphics card (AMF)"),
+    ];
+
+    pub fn from_key(k: &str) -> Encoder {
+        Encoder::ALL.iter().find(|c| c.1 == k).map(|c| c.0).unwrap_or(Encoder::Processor)
+    }
+}
+
+/// One way to encode the movie: ffmpeg's encoder and its options.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Attempt {
+    pub encoder: String,
+    pub args: Vec<&'static str>,
+    /// For the message when done ("HEVC, NVIDIA graphics card").
+    pub what: String,
+}
+
+/// The encoders to try in turn for `codec`: the graphics card's (as `pref` asks and ffmpeg has
+/// them), then the processor's, and H.264 on the processor last (every ffmpeg has it). The
+/// graphics card encoders get a constant-quality setting near x264's default (without one some
+/// use a very low bit rate). NVIDIA's was tried by the author of #33; the Intel and AMD ones
+/// follow ffmpeg's documentation and weren't tried on real cards. One that fails just hands over
+/// to the next.
+pub fn encoder_chain(codec: Codec, pref: Encoder, caps: Option<&kn_ui::media::HwMediaCaps>) -> Vec<Attempt> {
+    let has = |name: &str| caps.is_some_and(|c| c.encoders.iter().any(|e| e == name));
+    let (prefix, label) = match codec {
+        Codec::H264 => ("h264", "H.264"),
+        Codec::Hevc => ("hevc", "HEVC"),
+        Codec::Av1 => ("av1", "AV1"),
+    };
+    let cards: [(Encoder, &str, &[&'static str], &str); 3] = [
+        (Encoder::Nvidia, "nvenc", &["-pix_fmt", "yuv420p", "-preset", "p5", "-rc", "vbr", "-cq", "23", "-b:v", "0"], "NVIDIA graphics card"),
+        (Encoder::Intel, "qsv", &["-pix_fmt", "nv12", "-global_quality", "23"], "Intel graphics"),
+        (Encoder::Amd, "amf", &["-pix_fmt", "nv12", "-rc", "cqp", "-qp_i", "23", "-qp_p", "23"], "AMD graphics card"),
+    ];
+    let mut out = Vec::new();
+    for (who, suffix, args, card) in cards {
+        let name = format!("{prefix}_{suffix}");
+        if (pref == who || pref == Encoder::Auto) && has(&name) {
+            out.push(Attempt { encoder: name, args: args.to_vec(), what: format!("{label}, {card}") });
         }
     }
-    cmd.arg(out);
-    run_ffmpeg(cmd, std::time::Duration::from_secs(1800))
+    match codec {
+        Codec::Hevc if caps.is_none_or(|c| c.has_libx265) => out.push(Attempt { encoder: "libx265".into(), args: vec!["-pix_fmt", "yuv420p"], what: label.into() }),
+        Codec::Av1 if caps.is_none_or(|c| c.has_libsvtav1) => out.push(Attempt { encoder: "libsvtav1".into(), args: vec!["-pix_fmt", "yuv420p"], what: label.into() }),
+        _ => {}
+    }
+    out.push(Attempt { encoder: "libx264".into(), args: vec!["-pix_fmt", "yuv420p"], what: "H.264".into() });
+    // HEVC in an MP4 that Apple's players open too: tagged hvc1
+    for a in out.iter_mut().filter(|a| a.encoder.starts_with("hevc") || a.encoder == "libx265") {
+        a.args.extend(["-tag:v", "hvc1"]);
+    }
+    out
 }
+
+/// A movie: each of `encoder_chain`'s encoders in turn until one works. `input` adds the frames
+/// (and frame rate) to the command. The answer says what made it when that isn't the usual
+/// H.264 on the processor (or why the codec asked for wasn't made).
+fn encode_movie(input: &dyn Fn(&mut std::process::Command), out: &std::path::Path, codec: Codec, pref: Encoder, limit: std::time::Duration) -> Result<String, String> {
+    // (asking ffmpeg what it has takes a moment: only when something else than the usual is asked)
+    let caps = (codec != Codec::H264 || pref != Encoder::Processor).then(kn_ui::media::hw_caps_now);
+    let chain = encoder_chain(codec, pref, caps.as_ref());
+    let mut err = String::from("ffmpeg failed");
+    for a in &chain {
+        let mut cmd = std::process::Command::new(kn_ui::media::resolve_tool("ffmpeg"));
+        input(&mut cmd);
+        cmd.args(["-c:v", a.encoder.as_str()]).args(&a.args).args(["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-movflags", "+faststart"]).arg(out);
+        match run_ffmpeg(cmd, limit) {
+            Ok(()) => {
+                let usual = a.encoder == "libx264" && codec == Codec::H264;
+                return Ok(if usual {
+                    String::new()
+                } else if a.encoder == "libx264" {
+                    format!("H.264: this ffmpeg couldn't make {}", codec.name())
+                } else {
+                    a.what.to_string()
+                });
+            }
+            Err(e) => err = e,
+        }
+    }
+    Err(err)
+}
+
+/// What Movie export makes: the codec and who encodes it (Settings).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct MovieOptions {
+    pub codec: Codec,
+    pub encoder: Encoder,
+}
+
+impl Default for MovieOptions {
+    fn default() -> Self {
+        MovieOptions { codec: Codec::H264, encoder: Encoder::Processor }
+    }
+}
+
+impl MovieOptions {
+    fn of(s: &crate::settings::Settings) -> MovieOptions {
+        MovieOptions { codec: Codec::from_key(&s.export_codec), encoder: Encoder::from_key(&s.export_encoder) }
+    }
+}
+
+const GIF_FILTER: [&str; 4] = ["-vf", "split[a][b];[a]palettegen[p];[b][p]paletteuse", "-loop", "0"];
+
+/// Movie or GIF from the recorded frames f00000.png… at `fps`. Ok: a note on how it was made.
+fn encode_frames(format: Format, frames: &std::path::Path, out: &std::path::Path, fps: f32, movie: MovieOptions) -> Result<String, String> {
+    let input = frames.join("f%05d.png");
+    let rate = format!("{fps}");
+    let add_input = |cmd: &mut std::process::Command| {
+        cmd.args(["-y", "-loglevel", "error", "-framerate", &rate, "-i"]).arg(&input);
+    };
+    let limit = std::time::Duration::from_secs(3600);
+    if format == Format::Gif {
+        let mut cmd = std::process::Command::new(kn_ui::media::resolve_tool("ffmpeg"));
+        add_input(&mut cmd);
+        cmd.args(GIF_FILTER).arg(out);
+        return run_ffmpeg(cmd, limit).map(|()| String::new());
+    }
+    encode_movie(&add_input, out, movie.codec, movie.encoder, limit)
+}
+
+/// Movie or animated GIF from numbered PNG frames, one per slide, with ffmpeg. Ok: a note on
+/// how it was made.
+fn encode(format: Format, frames: &std::path::Path, out: &std::path::Path, secs: f32, movie: MovieOptions) -> Result<String, String> {
+    let input = frames.join("f%04d.png");
+    let rate = format!("1/{secs}");
+    let add_input = |cmd: &mut std::process::Command| {
+        cmd.args(["-y", "-loglevel", "error", "-framerate", &rate, "-i"]).arg(&input);
+    };
+    let limit = std::time::Duration::from_secs(1800);
+    if format == Format::Gif {
+        let mut cmd = std::process::Command::new(kn_ui::media::resolve_tool("ffmpeg"));
+        add_input(&mut cmd);
+        cmd.args(GIF_FILTER).arg(out);
+        return run_ffmpeg(cmd, limit).map(|()| String::new());
+    }
+    // (the stills as a 30 fps movie)
+    let add_input_30 = |cmd: &mut std::process::Command| {
+        add_input(cmd);
+        cmd.args(["-r", "30"]);
+    };
+    encode_movie(&add_input_30, out, movie.codec, movie.encoder, limit)
+}
+
 
 /// Whether ffmpeg can be run.
 #[cfg(not(target_arch = "wasm32"))]
 fn ffmpeg_available() -> bool {
-    let mut cmd = std::process::Command::new("ffmpeg");
+    let mut cmd = std::process::Command::new(kn_ui::media::resolve_tool("ffmpeg"));
     cmd.arg("-version").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     kn_ui::no_console(&mut cmd).status().is_ok_and(|s| s.success())
 }
@@ -994,7 +1161,7 @@ fn export_with(doc: &kn_model::Document, r: &mut kn_render::Renderer, output: &s
         write_slide(&mut job, &pm)?;
     }
     if let Some(f) = frames {
-        let r = encode(format, &f, output, secs);
+        let r = encode(format, &f, output, secs, MovieOptions::default());
         let _ = std::fs::remove_dir_all(&f);
         r?;
         return Ok(job.indices.len());
@@ -1006,4 +1173,102 @@ fn export_with(doc: &kn_model::Document, r: &mut kn_render::Renderer, output: &s
         _ => write_pdf(&job)?,
     }
     Ok(job.pages.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kn_ui::media::parse_hw_caps;
+
+    fn caps(encoders: &[&str]) -> kn_ui::media::HwMediaCaps {
+        let list: String = encoders.iter().map(|e| format!(" V....D {e}  x\n")).collect();
+        parse_hw_caps(Some("ffmpeg".into()), "", &format!("Encoders:\n ------\n{list}"))
+    }
+
+    fn names(chain: &[Attempt]) -> Vec<&str> {
+        chain.iter().map(|a| a.encoder.as_str()).collect()
+    }
+
+    #[test]
+    fn codec_and_encoder_keys_round_trip() {
+        for (c, key, _) in Codec::ALL {
+            assert_eq!(Codec::from_key(key), c);
+            assert_eq!(c.key(), key);
+        }
+        assert_eq!(Codec::from_key("nonsense"), Codec::H264);
+        for (e, key, _) in Encoder::ALL {
+            assert_eq!(Encoder::from_key(key), e);
+        }
+        assert_eq!(Encoder::from_key(""), Encoder::Processor);
+    }
+
+    #[test]
+    fn encoder_chains() {
+        let all = caps(&["av1_nvenc", "hevc_nvenc", "h264_nvenc", "h264_qsv", "hevc_qsv", "av1_amf", "libsvtav1", "libx265", "libx264"]);
+        // the default: as before, H.264 on the processor only
+        assert_eq!(names(&encoder_chain(Codec::H264, Encoder::Processor, Some(&all))), ["libx264"]);
+        assert_eq!(names(&encoder_chain(Codec::H264, Encoder::Processor, None)), ["libx264"]);
+        // every graphics card encoder ffmpeg has, then the processor
+        assert_eq!(names(&encoder_chain(Codec::Av1, Encoder::Auto, Some(&all))), ["av1_nvenc", "av1_amf", "libsvtav1", "libx264"]);
+        assert_eq!(names(&encoder_chain(Codec::Hevc, Encoder::Intel, Some(&all))), ["hevc_qsv", "libx265", "libx264"]);
+        // asked for a card ffmpeg can't drive: the processor
+        assert_eq!(names(&encoder_chain(Codec::Hevc, Encoder::Amd, Some(&all))), ["libx265", "libx264"]);
+        // no HEVC / AV1 encoder at all: H.264
+        let bare = caps(&["libx264"]);
+        assert_eq!(names(&encoder_chain(Codec::Av1, Encoder::Auto, Some(&bare))), ["libx264"]);
+        // HEVC tagged hvc1 (Apple's players), the cards with a quality setting
+        let hevc = encoder_chain(Codec::Hevc, Encoder::Nvidia, Some(&all));
+        assert!(hevc.iter().all(|a| a.encoder == "libx264" || a.args.ends_with(&["-tag:v", "hvc1"])));
+        assert!(hevc[0].args.contains(&"-cq"));
+        assert_eq!(hevc[0].what, "HEVC, NVIDIA graphics card");
+    }
+
+    /// The real ffmpeg (when there is one): a few frames made into each codec, checked with
+    /// ffprobe; graphics card encoders this computer can't run fall back to the processor.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn movies_in_each_codec() {
+        if !ffmpeg_available() {
+            eprintln!("no ffmpeg: skipped");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("kn-export-codecs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for i in 1..=3u8 {
+            // (SVT-AV1 wants pictures at least 64 high)
+            let img = image::RgbaImage::from_pixel(160, 90, image::Rgba([i * 60, 100, 200 - i * 40, 255]));
+            img.save(dir.join(format!("f{i:04}.png"))).unwrap();
+        }
+        let probe = |p: &std::path::Path| {
+            let o = std::process::Command::new(kn_ui::media::resolve_tool("ffprobe")).args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,codec_tag_string", "-of", "csv=p=0"]).arg(p).output().unwrap();
+            String::from_utf8_lossy(&o.stdout).trim().to_string()
+        };
+        let encoders = kn_ui::media::hw_caps_now();
+        for (codec, enc, want) in [
+            (Codec::H264, Encoder::Processor, "h264"),
+            (Codec::Hevc, Encoder::Processor, "hevc"),
+            (Codec::Av1, Encoder::Processor, "av1"),
+            (Codec::Hevc, Encoder::Auto, "hevc"),
+            (Codec::H264, Encoder::Nvidia, "h264"),
+            (Codec::Av1, Encoder::Intel, "av1"),
+        ] {
+            let out = dir.join(format!("{}-{:?}.mp4", codec.key(), enc));
+            let how = encode(Format::Movie, &dir, &out, 1.0, MovieOptions { codec, encoder: enc }).unwrap();
+            let got = probe(&out);
+            println!("[EXPORT] {codec:?} / {enc:?}: {got} ({how})");
+            let fell_back = how.starts_with("H.264:");
+            let can = match codec {
+                Codec::H264 => true,
+                Codec::Hevc => encoders.has_libx265,
+                Codec::Av1 => encoders.has_libsvtav1,
+            };
+            assert!(got.starts_with(if fell_back { "h264" } else { want }), "{got}");
+            assert_eq!(fell_back, !can, "{how}");
+            if want == "hevc" && !fell_back {
+                assert!(got.ends_with("hvc1"), "{got}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
