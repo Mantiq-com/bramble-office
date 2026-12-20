@@ -306,6 +306,15 @@ aren't part of this repository, so those tests are reported as *ignored* here. E
 - Grammar checking in Letters: [Harper](https://github.com/Automattic/harper) by Automattic (`harper-core`,
   Apache-2.0, `LICENSES/Apache-2.0.txt`). It runs on your computer; nothing you write is sent anywhere.
 
+## Contributors
+
+Thank you to everyone who has sent changes:
+
+- [seargentpepper](https://github.com/seargentpepper): Keydeck's dynamic backgrounds drawn by the graphics
+  card, the graphics card settings, hardware video decoding and HEVC / AV1 movie export, Live Video's
+  mirror, zoom and mask, and cameras on Windows
+  ([#33](https://github.com/bramble-apps/bramble-office/pull/33)).
+
 ## Licence
 
 Bramble Office is free software under the **GNU General Public License, version 3 only** (see `LICENSE`).
