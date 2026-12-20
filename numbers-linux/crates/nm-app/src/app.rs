@@ -2216,6 +2216,13 @@ impl App {
             Some(Ok(t)) => {
                 self.sel = Some(Sel::cell(t, 0, 0));
                 self.canvas.obj = None;
+                // (the new table shown with its name and column letters bar above it, wherever the
+                // view was: after the sheet's only table was deleted it could sit under the tabs, #15)
+                self.refresh();
+                if let Some((d, td)) = self.table(t) {
+                    let g = td.frame(&d.geom);
+                    self.canvas.reveal = Some(egui::Rect::from_min_size(egui::pos2(g.x, g.y - 26.0 - 40.0), egui::vec2(g.w.min(300.0), 120.0)));
+                }
             }
             Some(Err(e)) => self.notify(format!("Couldn't insert a table: {e}")),
             None => {}
@@ -2456,6 +2463,16 @@ impl App {
             for c in std::env::var("NM_CMD").unwrap_or_default().split(',').map(str::trim) {
                 match c {
                     "insert-table" => self.insert_table(0),
+                    // (the sheet's tables selected as objects and deleted, as with Delete)
+                    "delete-tables" => {
+                        self.sel = None;
+                        let tables: Vec<_> = self.drawables.iter().filter(|d| matches!(d.kind, DrawableKind::Table(_))).map(|d| d.id).collect();
+                        for t in tables {
+                            self.canvas.obj = Some(t);
+                            self.delete_objects();
+                            self.refresh();
+                        }
+                    }
                     "insert-shape" => self.insert_shape(3),
                     "insert-chart" => self.insert_chart(0, None),
                     "add-sheet" => self.add_sheet(),
