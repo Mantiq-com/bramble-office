@@ -730,3 +730,136 @@ pub fn table_panel(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
     }
 }
 
+
+/// The Text tab for table cells (Values' cell Text inspector, Numbers 15.4): Style (font,
+/// typeface, size, B I U S, text colour, alignment, vertical alignment, wrap, indent, spacing)
+/// and Layout (text inset, indents), for the selected cells (all of them when none are).
+pub fn cell_text_panel(app: &mut App, ui: &mut egui::Ui, d: &kn_model::Drawable) {
+    use kn_model::format::TextProp;
+    use kn_model::tablecells::CellAlign;
+    let DrawableKind::Table(t) = &d.kind else { return };
+    let id = d.id;
+    let block = match range(app).filter(|r| r.0 == id) {
+        Some((_, r0, c0, r1, c1)) => (r0, c0, r1, c1),
+        None => match table_cursor(app).filter(|c| c.0 == id) {
+            Some((_, r, c)) => (r, c, r, c),
+            None => (0, 0, t.rows.saturating_sub(1), t.cols.saturating_sub(1)),
+        },
+    };
+    let Some(mut st) = t.cell_styles.get((block.0 * t.cols + block.1) as usize).cloned() else { return };
+    // a rich text cell (as Word cells mostly are): its first run's look and first paragraph's
+    // alignment are what show
+    let first_rich = t.rich.get((block.0 * t.cols + block.1) as usize).and_then(|b| b.as_ref());
+    // (words selected in the cell being edited: their look)
+    let run = crate::tables::selection_char(app).unwrap_or_else(|| first_rich.and_then(|b| b.paragraphs.iter().flat_map(|p| &p.runs).map(|r| r.style.clone()).find(|s| s.size > 0.0)).unwrap_or_else(|| st.text.clone()));
+    if let Some(p) = first_rich.and_then(|b| b.paragraphs.first()) {
+        st.align = p.align;
+    }
+    // the block's rich cells: (storage, text length)
+    let rich: Vec<(ObjId, usize)> = (block.0..=block.2)
+        .flat_map(|r| (block.1..=block.3).map(move |c| (r, c)))
+        .filter_map(|(r, c)| t.rich.get((r * t.cols + c) as usize).and_then(|b| b.as_ref()).map(|b| b.storage))
+        .map(|sid| (sid, app.wb.as_ref().map(|w| w.doc.storage_text(sid).len()).unwrap_or(0)))
+        .collect();
+    // the suite's cell Text panel (kn_ui::celltext), the same in Keydeck and Values
+    let family = kn_render::fonts::parse_ps_name(&run.font_name).0;
+    if app.font_names.is_none() {
+        app.font_names = Some(crate::editing::font_names(app));
+    }
+    let fonts = app.font_names.clone().unwrap_or_default();
+    let ch = {
+        let tiles = &app.canvas.tiles;
+        kn_ui::celltext::panel(ui, &st, &run, &family, &fonts, |f| tiles.ps_name_for_family(f).unwrap_or_else(|| f.replace(' ', "")))
+    };
+    let (mut props, align, valign, wrap, pad) = (ch.props, ch.align, ch.valign, ch.wrap, ch.pad);
+
+    // words selected in the cell being edited: bold, italic … on them only
+    props.retain(|(label, p)| {
+        let ch = match p {
+            TextProp::Bold(b) => crate::text::CharChange::Bold(*b),
+            TextProp::Italic(b) => crate::text::CharChange::Italic(*b),
+            TextProp::Underline(b) => crate::text::CharChange::Underline(*b),
+            TextProp::Strike(b) => crate::text::CharChange::Strike(*b),
+            TextProp::Size(v) => crate::text::CharChange::Size(*v),
+            TextProp::Font(f) => crate::text::CharChange::Font(f.clone()),
+            TextProp::Color(c) => crate::text::CharChange::Color(*c),
+            _ => return true,
+        };
+        !crate::tables::format_selection(app, label, &ch)
+    });
+    // apply: one undo step, named for what changed
+    let name = props.first().map(|p| p.0).or(align.map(|_| "Alignment")).or(valign.map(|_| "Alignment")).or(wrap.map(|_| "Wrap Text")).or(pad.map(|_| "Text Inset"));
+    let Some(name) = name else { return };
+    let slide = app.current_slide().map(|s| s.slide);
+    let merge = app.pointer_down;
+    let mut res: Result<(), String> = Ok(());
+    if let Some(doc) = app.wb.as_mut().map(|w| &mut w.doc) {
+        if merge {
+            doc.begin_merge(&mut app.hist, name);
+        } else {
+            doc.begin(&mut app.hist, name);
+        }
+        let h = &mut app.hist;
+        res = (|| {
+            if let Some(p) = pad {
+                doc.set_cells_padding(h, id, block, p).map_err(|e| e.to_string())?;
+            }
+            for (_, p) in &props {
+                // rich cells: the change on their runs (their own formatting would hide it)
+                let ch = match p {
+                    TextProp::Bold(b) => Some(crate::text::CharChange::Bold(*b)),
+                    TextProp::Italic(b) => Some(crate::text::CharChange::Italic(*b)),
+                    TextProp::Underline(b) => Some(crate::text::CharChange::Underline(*b)),
+                    TextProp::Strike(b) => Some(crate::text::CharChange::Strike(*b)),
+                    TextProp::Size(v) => Some(crate::text::CharChange::Size(*v)),
+                    TextProp::Font(f) => Some(crate::text::CharChange::Font(f.clone())),
+                    TextProp::Color(c) => Some(crate::text::CharChange::Color(*c)),
+                    TextProp::Script(v) => Some(crate::text::CharChange::Script(*v)),
+                    _ => None,
+                };
+                if let Some(ch) = &ch {
+                    for &(sid, len) in &rich {
+                        pg_core::edit::set_char_props(doc, h, sid, 0, len, &|cp| ch.apply(cp));
+                    }
+                }
+                // (cells without values refuse the cell style; fine when their runs took it)
+                if let Err(e) = doc.set_cells_text_prop(h, id, block, p) {
+                    if rich.is_empty() || ch.is_none() {
+                        return Err(e.to_string());
+                    }
+                }
+            }
+            if let Some(a) = align {
+                let tat = match a {
+                    CellAlign::Left => "TATvalue0",
+                    CellAlign::Right => "TATvalue1",
+                    CellAlign::Center => "TATvalue2",
+                    CellAlign::Justify => "TATvalue3",
+                    CellAlign::Auto => "TATvalue4",
+                };
+                for &(sid, len) in &rich {
+                    pg_core::edit::set_para_props(doc, h, sid, 0, len, &move |pp| pp.set_enum("alignment", tat));
+                }
+                if let Err(e) = doc.set_cells_alignment(h, id, block, a) {
+                    if rich.is_empty() {
+                        return Err(e.to_string());
+                    }
+                }
+            }
+            if let Some(v) = valign {
+                doc.set_cells_valign(h, id, block, v).map_err(|e| e.to_string())?;
+            }
+            if let Some(w) = wrap {
+                doc.set_cells_wrap(h, id, block, w).map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        })();
+        doc.end(&mut app.hist);
+    }
+    if let Err(e) = res {
+        app.notify(e);
+    }
+    if let Some(s) = slide {
+        app.bump(s);
+    }
+}

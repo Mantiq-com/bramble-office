@@ -185,11 +185,9 @@ fn entry_width(ui: &egui::Ui, id: &str, mode: u8, alone: bool, customizing: bool
     let label = def(id).map(|d| d.label).unwrap_or("");
     match (id, mode) {
         (INSPECTOR, 3) => ["Format", "Animate", "Document"].iter().map(|s| text_w(s, 13.0) + 20.0).sum(),
-        (INSPECTOR, 1) => ["Format", "Animate", "Document"].iter().map(|s| (text_w(s, 11.0) + 8.0).max(40.0)).sum(),
         (INSPECTOR, _) => 120.0,
         (ZOOM, _) => 76.0,
         (_, 3) => text_w(label, 13.0) + 20.0,
-        (_, 1) => (text_w(label, 11.0) + 8.0).max(if alone { capsule::SOLO_W } else { 40.0 }),
         _ => {
             if alone {
                 capsule::SOLO_W
@@ -321,7 +319,7 @@ fn cell(ui: &mut egui::Ui, rect: Rect, icon_rect: Rect, id_salt: (&str, usize), 
             let s = 22.0_f32.min(icon_rect.height() - 8.0);
             draw(ui.painter(), Rect::from_center_size(icon_rect.center(), vec2(s, s)), icon, col);
             if mode == 1 && kn_ui::theme::toolbar_labels() {
-                crate::theme::centered(ui.painter(), pos2(rect.center().x, rect.max.y - 7.0), text, label_font(), if enabled { theme::TEXT_DIM() } else { kn_ui::usertheme::color("disabled", theme::gray(0x70)) });
+                kn_ui::tblabels::push(rect.center().x, rect.max.y - 7.0, text, if enabled { theme::TEXT_DIM() } else { kn_ui::usertheme::color("disabled", theme::gray(0x70)) });
             }
         }
     }
@@ -522,7 +520,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 ui.painter().text(pos2(zr.min.x + 14.0, cy + font.size * 0.03), egui::Align2::LEFT_CENTER, text, font, theme::TEXT());
                 draw(ui.painter(), Rect::from_center_size(pos2(zr.max.x - 14.0, cy), vec2(12.0, 12.0)), Icon::ChevronDown, theme::TEXT());
                 if mode == 1 {
-                    crate::theme::centered(ui.painter(), pos2(r.center().x, r.max.y - 7.0), "Zoom", label_font(), theme::TEXT_DIM());
+                    kn_ui::tblabels::push(r.center().x, r.max.y - 7.0, "Zoom", theme::TEXT_DIM());
                 }
                 if resp.drag_started() {
                     grabbed = Some((resp.clone(), i));
@@ -593,6 +591,8 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     };
     // (under Liquid Glass a press grows its capsule and lights it: kn_ui::press)
     kn_ui::press::paint_capsules(ui, painter_idx, &caps, &dark);
+    // (Icon and Text: the titles under the icons, the cells kept at their Icon Only widths)
+    kn_ui::tblabels::paint(ui.painter(), label_font());
     if let Some((resp, i)) = grabbed {
         if let Some(k) = index[i] {
             app.tb.custom.grab(&resp, k, &list[i]);

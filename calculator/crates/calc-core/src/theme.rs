@@ -128,6 +128,43 @@ pub fn themes() -> Vec<Theme> {
     let orange = 0xFF9F0AFF;
     let orange_p = 0xFCC78DFF;
     vec![
+        // macOS 26 Calculator, measured from Apple's Calculator User Guide screenshots (Tahoe):
+        // one dark window colour, digits #464A4C, functions #717577, operators #FF8B00,
+        // scientific keys #303437, glass toolbar circles; the desktop app's default
+        Theme {
+            id: "mac26",
+            name: "macOS 26",
+            year: "2025",
+            family: Family::Modern26,
+            bg: 0x24292DFF,
+            bg2: 0x24292DFF,
+            body: 0,
+            body2: 0,
+            body_border: 0,
+            display: DisplayStyle { bg: 0, bg2: 0, text: 0xFFFFFFFF, expr: 0x9C9E9FFF, border: 0, radius: 0.0, boxed: false },
+            digit: grad(0x484C4EFF, 0x44484AFF, 0x6C7072FF, 0xFFFFFFFF, 0xFFFFFF1A, false),
+            func: grad(0x74787AFF, 0x6E7274FF, 0x9A9EA0FF, 0xFFFFFFFF, 0xFFFFFF22, false),
+            op: grad(0xFF8E00FF, 0xFF8800FF, 0xFFB45CFF, 0xFFFFFFFF, 0xFFFFFF33, false),
+            sci: grad(0x323639FF, 0x2E3235FF, 0x515558FF, 0xFFFFFFFF, 0xFFFFFF14, false),
+            eq: grad(0xFF8E00FF, 0xFF8800FF, 0xFFB45CFF, 0xFFFFFFFF, 0xFFFFFF33, false),
+            mem: grad(0x323639FF, 0x2E3235FF, 0x515558FF, 0xFFFFFFFF, 0xFFFFFF14, false),
+            active: grad(0x5E6265FF, 0x5A5E61FF, 0x7E8285FF, 0xFFFFFFFF, 0xFFFFFF22, false),
+            shape: Shape::Round,
+            gap: 0.138,
+            press: Press::Glass,
+            accent: 0xFF8B00FF,
+            glass_toolbar: true,
+            panel: 0x1C2024FF,
+            panel_text: 0xFFFFFFFF,
+            panel_dim: 0x8E9294FF,
+            separator: 0x3A3F43FF,
+            font: "system",
+            result_weight: 400,
+            label_weight: 400,
+            ascii_ops: false,
+            dot_op: false,
+            light: false,
+        },
         Theme {
             id: "braun",
             name: "Braun",
@@ -371,5 +408,6 @@ pub fn themes() -> Vec<Theme> {
 
 pub fn theme(id: &str) -> Theme {
     let all = themes();
-    all.iter().find(|t| t.id == id).cloned().unwrap_or_else(|| all[0].clone())
+    // (an unknown id falls back to Braun, the phones' default)
+    all.iter().find(|t| t.id == id).or_else(|| all.iter().find(|t| t.id == "braun")).cloned().unwrap_or_else(|| all[0].clone())
 }

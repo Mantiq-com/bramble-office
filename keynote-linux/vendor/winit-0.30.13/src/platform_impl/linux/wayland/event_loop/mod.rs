@@ -495,6 +495,10 @@ impl<T: 'static> EventLoop<T> {
                 // Redraw the frame while at it.
                 redraw_requested |= window.refresh_frame();
 
+                // (the margin the app reads while drawing this window is this window's own)
+                if redraw_requested {
+                    super::ACTIVE_SHADOW_MARGIN.store(window.active_margin, std::sync::atomic::Ordering::Relaxed);
+                }
                 redraw_requested.then_some(WindowEvent::RedrawRequested)
             });
 

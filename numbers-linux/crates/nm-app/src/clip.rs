@@ -153,7 +153,9 @@ pub fn cell_copy(app: &mut App, t: nm_core::kn_format::ObjId, r: u32, c: u32) ->
         _ => None,
     });
     let region = app.table(t).map(|(_, d)| region(d, r, c)).unwrap_or(3);
-    Some(CellCopy { formula, shown, format, style, covered, edges, outline, region, value: None })
+    // a rich text cell's runs (words in several looks)
+    let rich = if formula.is_some() { None } else { app.table(t).and_then(|(_, d)| { let i = (r * d.cols + c) as usize; d.rich.get(i).and_then(|b| b.as_ref()).and_then(|tb| nm_core::kn_model::tableclip::RichCell::of(tb, d.cell_styles.get(i))) }) };
+    Some(CellCopy { formula, shown, format, style, covered, edges, outline, region, value: None, rich })
 }
 
 /// Table > Merge Cells as Numbers merges: when only one of the cells holds something, the merged
@@ -255,7 +257,7 @@ fn copy_ranges(app: &mut App, sel: crate::app::Sel) -> Option<String> {
                 cc.covered = false;
                 cc.outline = None;
             } else {
-                cc = CellCopy { formula: None, shown: String::new(), format: CellFormat::Automatic, style: None, covered: false, edges: Default::default(), outline: None, value: None, ..cc };
+                cc = CellCopy { formula: None, shown: String::new(), format: CellFormat::Automatic, style: None, covered: false, edges: Default::default(), outline: None, value: None, rich: None, ..cc };
             }
             let shown = &cc.shown;
             line.push(if shown.contains(['\n', '\t', '"']) { format!("\"{}\"", shown.replace('"', "\"\"")) } else { shown.clone() });

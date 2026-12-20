@@ -35,11 +35,12 @@ pub fn inspector(app: &mut App, ui: &mut egui::Ui) {
         let mut cur = order.iter().position(|t| *t == app.insp_tab).unwrap_or(0);
         crate::objinsp::tabs(ui, &["Table", "Cell", "Text", "Arrange"], &mut cur);
         app.insp_tab = order[cur];
-        let Some(d) = app.table(sel.table).map(|(d, _)| d.clone()) else { return };
+        // (all of a table continued over pages: the panels index its own rows)
+        let Some(d) = app.table_whole(sel.table) else { return };
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match app.insp_tab {
             InspTab::Table => crate::tblinsp::table_panel(app, ui, &d),
             InspTab::Cell => crate::tblinsp::cell_panel(app, ui, &d),
-            InspTab::Text => crate::tblinsp::cell_panel(app, ui, &d),
+            InspTab::Text => crate::tblinsp::cell_text_panel(app, ui, &d),
             _ => {
                 arrange_extra(app, ui, d.id);
                 crate::objinsp::arrange(app, ui, std::slice::from_ref(&d));

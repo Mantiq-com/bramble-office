@@ -2750,6 +2750,9 @@ pub fn commit_cell(app: &mut App) {
         // "=SUM(B2:B4)" and the like make a formula
         failed = if text.trim_start().starts_with('=') && text.trim().len() > 1 {
             doc.set_formula_text(&mut app.hist, id, r, c, &text).err()
+        } else if doc.retype_rich_cell(&mut app.hist, id, r, c, &text) {
+            // (a rich text cell keeps its runs' looks)
+            None
         } else {
             doc.set_cell(&mut app.hist, id, r, c, &value).err()
         };
@@ -3040,6 +3043,17 @@ fn cell_editor(app: &mut App, ui: &mut egui::Ui, scene: &SlideScene, view: &View
     // the row grows (and the slide is drawn again) as lines are added or taken away
     let lines = text.split('\n').count();
     let slide = app.current_slide().map(|s| s.slide);
+    // Escape in words: done, the words kept (Keynote leaves the text and selects the cell); a
+    // formula's Escape (or its ✕) cancels it
+    if esc && !formula {
+        app.canvas.cell = Some((id, r, c, text, false));
+        commit_cell(app);
+        app.canvas.cell_lines = 0;
+        if let Some(s) = slide {
+            app.bump(s);
+        }
+        return;
+    }
     if esc || cancel {
         // drawn again from the cell's real text
         if std::mem::take(&mut app.canvas.cell_lines) > 1 {

@@ -238,10 +238,11 @@ const TIME: &[Def] = &[
     ("h", "Hours", "h", 3600.0),
     ("d", "Days", "d", DAY),
     ("wk", "Weeks", "wk", 7.0 * DAY),
-    ("mo", "Months", "mo", 30.4375 * DAY),
-    ("yr", "Years", "yr", 365.25 * DAY),
-    ("dec", "Decades", "dec", 3652.5 * DAY),
-    ("cent", "Centuries", "c", 36525.0 * DAY),
+    // (Apple's year is 365 days: its Calculator converts 525,600 min to exactly 1 yr)
+    ("mo", "Months", "mo", 365.0 / 12.0 * DAY),
+    ("yr", "Years", "yr", 365.0 * DAY),
+    ("dec", "Decades", "dec", 3650.0 * DAY),
+    ("cent", "Centuries", "c", 36500.0 * DAY),
 ];
 
 const VOLUME: &[Def] = &[

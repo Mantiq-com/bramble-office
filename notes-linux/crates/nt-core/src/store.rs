@@ -1335,6 +1335,16 @@ impl Store {
                 if a.id.is_empty() {
                     a.id = pb::new_uuid();
                 }
+                // an id some other kind of row holds (ZIDENTIFIER is unique): a new one, in the body too
+                if self.pk_of("ICAttachment", &a.id).is_err()
+                    && self.conn.query_row("SELECT 1 FROM ZICCLOUDSYNCINGOBJECT WHERE ZIDENTIFIER = ?1", [&a.id], |_| Ok(())).optional()?.is_some()
+                {
+                    let new = pb::new_uuid();
+                    for t in note.body.tokens_mut().filter(|t| t.id == a.id) {
+                        t.id = new.clone();
+                    }
+                    a.id = new;
+                }
                 match self.pk_of("ICAttachment", &a.id) {
                     Err(_) => {
                         let media = a.file.as_ref().map(std::fs::read).transpose()?;
@@ -1414,6 +1424,7 @@ impl Store {
                 t.id = pb::new_uuid();
             }
         }
+        self.own_inline_ids(pk, body)?;
         let (title, snippet) = body::title_and_snippet(body);
         let has_check = body.paragraphs.iter().any(|p| p.style == ParaStyle::Checklist);
         let open_check = body.paragraphs.iter().any(|p| p.style == ParaStyle::Checklist && !p.checked);
@@ -1446,6 +1457,28 @@ impl Store {
             ],
         )?;
         self.sync_tokens(pk, body, purge)
+    }
+
+    /// An inline token (#tag, mention, link…) is a row of its own, and ZIDENTIFIER is unique across
+    /// every object. A body copied from another note (Duplicate, a paste, a synced copy) or one
+    /// with the same token twice would reuse an id that's taken, and the save would fail on the
+    /// unique index: such tokens get a new id. Ids of this note's own inline rows stay.
+    fn own_inline_ids(&self, note_pk: i64, body: &mut Body) -> Result<()> {
+        let inline_ent = self.ent("ICInlineAttachment");
+        let mut st = self.conn.prepare_cached("SELECT Z_ENT, ZNOTE1 FROM ZICCLOUDSYNCINGOBJECT WHERE ZIDENTIFIER = ?1")?;
+        let mut seen = HashSet::new();
+        for t in body.tokens_mut().filter(|t| t.is_inline()) {
+            let taken = !seen.insert(t.id.clone())
+                || st
+                    .query_row([&t.id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?)))
+                    .optional()?
+                    .is_some_and(|(ent, note)| ent != inline_ent || note != Some(note_pk));
+            if taken {
+                t.id = pb::new_uuid();
+                seen.insert(t.id.clone());
+            }
+        }
+        Ok(())
     }
 
     /// Keep ICInlineAttachment (and ICHashtag) rows in step with the body's inline tokens. Block

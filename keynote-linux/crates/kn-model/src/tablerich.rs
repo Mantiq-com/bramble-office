@@ -14,6 +14,22 @@ use crate::Document;
 const RICH_TEXT_PAYLOAD: u64 = 8;
 
 impl Document {
+    /// A rich text cell's words changed to `text`, only where they differ, so its runs keep
+    /// their fonts, sizes and colours (typing in a Word cell of two lines in two looks). False
+    /// when the cell isn't rich text (the caller writes it as a value then).
+    pub fn retype_rich_cell(&mut self, h: &mut History, table: ObjId, row: u32, col: u32, text: &str) -> bool {
+        let storage = self.file.obj(table).and_then(|m| crate::table::table(&self.file, m)).and_then(|t| t.rich.get((row * t.cols + col) as usize).cloned().flatten()).map(|b| b.storage);
+        let Some(st) = storage else { return false };
+        let old = self.storage_text(st);
+        let pre = old.char_indices().zip(text.chars()).take_while(|((_, a), b)| a == b).last().map_or(0, |((i, a), _)| i + a.len_utf8());
+        let suf = old[pre..].chars().rev().zip(text[pre..].chars().rev()).take_while(|(a, b)| a == b).map(|(a, _)| a.len_utf8()).sum::<usize>();
+        if pre == old.len() && pre == text.len() {
+            return true;
+        }
+        self.replace_text(h, st, pre, old.len() - suf, &text[pre..text.len() - suf]);
+        true
+    }
+
     /// Make cell (row, col) of `table` a rich text cell holding `text` (paragraphs split at
     /// '\n'), in the cell's text style; returns its storage, to style ranges of.
     pub fn set_cell_rich(&mut self, h: &mut History, table: ObjId, row: u32, col: u32, text: &str) -> Result<ObjId, kn_format::Error> {

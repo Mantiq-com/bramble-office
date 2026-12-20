@@ -91,7 +91,31 @@ pub struct Layout {
     pub max_digits: usize,
     /// where the mode menu opens from
     pub menu_anchor: Rect,
+    /// desktop (macOS) layout: the expression line's baseline this far above the number's
+    /// (0: the phones' rule)
+    pub expr_gap: f32,
+    /// desktop Convert: each row's number with its unit button on its own line below it, as on
+    /// the Mac: baselines of [top number, top unit, lower number, lower unit] and the sizes of
+    /// [top number, lower number, unit]
+    pub conv_lines: Option<([f32; 4], [f32; 3])>,
+    /// the desktop window's size for this mode at 100 % (the Mac's), title row included
+    pub design: (f32, f32),
+    /// the desktop keypad's scale against the Mac's 100 %
+    pub desk_scale: f32,
 }
+
+/// The desktop window: its title row holds the window buttons (`left`/`right` wide, the suite's,
+/// in the desktop's order) and the Mac's glass toolbar circles; below it the Mac's layouts.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Desk {
+    pub left: f32,
+    pub right: f32,
+}
+
+/// Height of the desktop window's title row (the Mac's toolbar row).
+pub const DESK_TITLE: f32 = 48.0;
+/// Width the history sidebar adds to the desktop window.
+pub const DESK_SIDEBAR: f32 = 196.0;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Insets {
@@ -119,6 +143,8 @@ pub struct LayoutIn<'a> {
     pub theme: &'a Theme,
     pub disp: &'a Display,
     pub decimal: char,
+    /// the desktop app's window (None on phones)
+    pub desk: Option<Desk>,
 }
 
 const SCI6: [[&str; 6]; 5] = [
@@ -477,7 +503,17 @@ pub fn layout(inp: &LayoutIn) -> Layout {
         tablet,
         max_digits: 9,
         menu_anchor: Rect::default(),
+        expr_gap: 0.0,
+        conv_lines: None,
+        design: (0.0, 0.0),
+        desk_scale: 1.0,
     };
+    if let Some(dk) = inp.desk {
+        if !fam.classic() && inp.mode != Mode::Notes {
+            mac_layout(&mut out, inp, dk);
+            return out;
+        }
+    }
 
     // one padding for every edge; toolbar buttons are always the same size
     let pad = (w.min(h) * 0.035).clamp(12.0, 24.0);
@@ -663,6 +699,133 @@ pub fn layout(inp: &LayoutIn) -> Layout {
     out
 }
 
+/// One of the Mac's keypads at 100 %, in points (Apple's Calculator User Guide screenshots,
+/// macOS 26, measured at 2×): window size, keys, gaps, the margin below the keys, the number's
+/// baseline above them and its size, the expression line's size and its baseline from the top.
+struct MacSpec {
+    w: f32,
+    h: f32,
+    cols: u8,
+    rows: u8,
+    kw: f32,
+    kh: f32,
+    gx: f32,
+    gy: f32,
+    bottom: f32,
+    base_gap: f32,
+    main: f32,
+    expr: f32,
+    expr_top: f32,
+}
+
+const MAC_BASIC: MacSpec = MacSpec { w: 229.0, h: 405.0, cols: 4, rows: 5, kw: 47.0, kh: 47.0, gx: 6.5, gy: 6.5, bottom: 12.0, base_gap: 13.5, main: 30.5, expr: 21.0, expr_top: 80.0 };
+const MAC_SCI: MacSpec = MacSpec { w: 572.0, h: 347.0, cols: 10, rows: 5, kw: 51.0, kh: 41.0, gx: 4.5, gy: 4.75, bottom: 10.0, base_gap: 11.4, main: 28.0, expr: 15.0, expr_top: 51.5 };
+/// The desktop window's first size (the Mac's basic calculator).
+pub const MAC_BASIC_SIZE: (f32, f32) = (MAC_BASIC.w, MAC_BASIC.h);
+/// Convert adds this much height above the keys (two value rows).
+const MAC_CONVERT: f32 = 51.5;
+
+/// The desktop window: the suite's title row with the Mac's glass toolbar circles, the history
+/// sidebar floating at the left, and the Mac's keypad scaled with the window.
+fn mac_layout(out: &mut Layout, inp: &LayoutIn, dk: Desk) {
+    // the insets are the transparent margin round the window (its shadow): laid out inside them
+    let ins = inp.insets;
+    let (w, h) = ((out.w - ins.left - ins.right).max(1.0), (out.h - ins.top - ins.bottom).max(1.0));
+    let sci = inp.mode == Mode::Scientific;
+    let sp = if sci { &MAC_SCI } else { &MAC_BASIC };
+    let conv = if inp.convert { MAC_CONVERT } else { 0.0 };
+    let side = if inp.sidebar_open { DESK_SIDEBAR } else { 0.0 };
+    out.design = (sp.w + side, sp.h + conv);
+    out.scientific = sci;
+    out.landscape = w > h;
+    out.tablet = false;
+    out.max_digits = if sci { 16 } else { 9 };
+
+    // the sidebar: a floating panel inset from the window's edges (the Mac's history screenshot)
+    let mut x0 = 0.0;
+    if inp.sidebar_open {
+        let inset = 7.4;
+        out.sidebar = Some(Rect::new(inset, inset, DESK_SIDEBAR - 11.0, h - 2.0 * inset));
+        x0 = DESK_SIDEBAR;
+    }
+    let mw = w - x0;
+
+    // toolbar circles: 38 pt, centred in the 48 pt title row; the sidebar toggle at the left (in
+    // the sidebar's header while it is open), the mode button at the right, inside the window
+    // buttons
+    let b = 38.0;
+    let by = (DESK_TITLE - b) / 2.0;
+    match out.sidebar {
+        Some(sb) => out.toolbar.push(ToolButton { id: "history", icon: "sidebar", rect: Rect::new(sb.x + sb.w - 18.6 - 16.0, DESK_TITLE / 2.0 - 16.0, 32.0, 32.0) }),
+        None => out.toolbar.push(ToolButton { id: "history", icon: "sidebar", rect: Rect::new(6.0 + if dk.left > 0.0 { dk.left + 6.0 } else { 0.0 }, by, b, b) }),
+    }
+    let mode_r = Rect::new(w - 6.0 - b - if dk.right > 0.0 { dk.right + 6.0 } else { 0.0 }, by, b, b);
+    out.toolbar.push(ToolButton { id: "mode", icon: "calculator", rect: mode_r });
+    out.menu_anchor = mode_r;
+
+    // the keys and numbers scale with the window, as the Mac's do
+    let s = (mw / sp.w).min((h - DESK_TITLE) / (sp.h + conv - DESK_TITLE)).max(0.3);
+    out.desk_scale = s;
+    let f = Fit { kw: sp.kw * s, kh: sp.kh * s, gx: sp.gx * s, gy: sp.gy * s };
+    let (gw, gh) = (f.w(sp.cols), f.h(sp.rows));
+    let gx = x0 + (mw - gw) / 2.0;
+    let gy = h - sp.bottom * s - gh;
+    let rows: Vec<Vec<&'static str>> = if sci { wide_rows(Family::Modern26) } else { basic_rows(Family::Modern26).iter().map(|r| r.to_vec()).collect() };
+    place(&mut out.keys, &cells_of(&rows), gx, gy, &f, 0, inp);
+    // the Mac's labels are bigger than the phones' (its 47 pt "7" is 15.5 pt tall), its ⌫ more so
+    // (in Scientific its "7" is 13 pt and the function keys' words about 15 pt type)
+    for k in out.keys.iter_mut() {
+        let words = matches!(k.kind, "sci" | "mem");
+        k.font *= match (sci, k.icon.is_some(), words) {
+            (false, true, _) => 1.5,
+            (true, true, _) => 1.25,
+            (false, _, _) => 1.24,
+            (true, _, true) => 0.9,
+            (true, _, false) => 0.96,
+        };
+    }
+
+    // the number's baseline sits base_gap above the keys; the expression line near the top
+    let top = DESK_TITLE.min(gy);
+    let base = gy - sp.base_gap * s;
+    out.display = Rect::new(gx, top, gw, (base - top).max(1.0));
+    out.text_inset = 1.0;
+    out.main_font = sp.main * s;
+    out.expr_font = sp.expr * s;
+    // (the expression keeps its distance from the top of the keypad area as the window grows)
+    let expr_base = h - (sp.h - sp.expr_top) * s;
+    out.expr_gap = (base - expr_base).max(out.main_font * 0.9);
+    if inp.convert {
+        // Mac convert (basic, 229 × 456): numbers at 96.5 and 154 (34 and 28 pt), units 12.5 pt
+        // under them at 109 and 171, the divider at 121 with ⇅ at its left, keys from 183.5
+        let y0 = gy - 183.5 * s;
+        let at = |y: f32| y0 + y * s;
+        out.conv_lines = Some(([at(96.5), at(109.5), at(154.0), at(171.0)], [28.5 * s, 26.0 * s, 12.5 * s]));
+        out.main_font = 28.5 * s;
+        let ly = at(121.25);
+        out.conv_top = Some(Rect::new(gx, at(64.0), gw, at(121.25) - at(64.0)));
+        out.conv_bottom = Some(Rect::new(gx, ly, gw, at(176.0) - ly));
+        out.conv_swap = Some(Rect::new(gx - 2.0 * s, ly - 14.0 * s, 28.0 * s, 28.0 * s));
+        out.display = Rect::new(gx, at(64.0), gw, at(176.0) - at(64.0));
+    }
+    // into the window's place inside the margin
+    let (dx, dy) = (ins.left, ins.top);
+    let mv = |r: &mut Rect| {
+        r.x += dx;
+        r.y += dy;
+    };
+    out.keys.iter_mut().for_each(|k| mv(&mut k.rect));
+    out.toolbar.iter_mut().for_each(|b| mv(&mut b.rect));
+    mv(&mut out.display);
+    mv(&mut out.menu_anchor);
+    for r in [&mut out.sidebar, &mut out.conv_top, &mut out.conv_bottom, &mut out.conv_swap].into_iter().flatten() {
+        mv(r);
+    }
+    if let Some((b, _)) = out.conv_lines.as_mut() {
+        b.iter_mut().for_each(|y| *y += dy);
+    }
+}
+
 /// The big number's size: ~1.1 key heights on the basic keypad, less when space is short.
 fn main_font_for(arr: Arr, kh: f32, space: f32, tablet: bool) -> f32 {
     let f = if arr == Arr::Basic { (kh * 1.12).min(space * 0.55).min(if tablet { 120.0 } else { 96.0 }) } else { (kh * 1.3).min(space * 0.5) };
@@ -699,7 +862,7 @@ mod tests {
     fn lay(w: f32, h: f32, theme_id: &str, mode: Mode) -> Layout {
         let t = theme(theme_id);
         let d = Calc::default().display(NumberStyle::Comma, false);
-        layout(&LayoutIn { w, h, insets: Insets { top: 47.0, bottom: 34.0, left: 0.0, right: 0.0 }, mode, convert: false, sidebar_open: true, theme: &t, disp: &d, decimal: '.' })
+        layout(&LayoutIn { w, h, insets: Insets { top: 47.0, bottom: 34.0, left: 0.0, right: 0.0 }, mode, convert: false, sidebar_open: true, theme: &t, disp: &d, decimal: '.', desk: None })
     }
 
     fn no_overlap(l: &Layout) {
@@ -736,7 +899,7 @@ mod tests {
     fn lay_full(w: f32, h: f32, theme_id: &str, mode: Mode, sidebar: bool, convert: bool) -> Layout {
         let t = theme(theme_id);
         let d = Calc::default().display(NumberStyle::Comma, false);
-        layout(&LayoutIn { w, h, insets: Insets::default(), mode, convert, sidebar_open: sidebar, theme: &t, disp: &d, decimal: '.' })
+        layout(&LayoutIn { w, h, insets: Insets::default(), mode, convert, sidebar_open: sidebar, theme: &t, disp: &d, decimal: '.', desk: None })
     }
 
     /// Every theme, mode and a spread of window shapes: keys inside the window and apart, the

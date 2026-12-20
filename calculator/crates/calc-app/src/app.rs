@@ -3,9 +3,9 @@
 
 use crate::anim::{self, EqAnim, Morph, Tween};
 use crate::draw::{self, col, fade, Look};
-use crate::{convert, fonts, history, menu, notes, png, settings};
+use crate::{chrome, convert, fonts, history, menu, notes, png, settings};
 use calc_core::calc::Display;
-use calc_core::layout::{Insets, Layout, Mode};
+use calc_core::layout::{Insets, Layout, Mode, DESK_SIDEBAR, DESK_TITLE};
 use calc_core::session::{key_for_char, ConvState, Session};
 use calc_core::theme::{Family, Press, Theme};
 use calc_core::units::RATES_URL;
@@ -30,6 +30,7 @@ pub enum PopAct {
     Paste,
     CopyText(String),
     DeleteNote(u64),
+    DeleteHistory(u64),
 }
 
 /// A small edit menu (Copy / Paste …) at a point.
@@ -186,6 +187,18 @@ pub struct App {
     dirty: bool,
     pub ctx: egui::Context,
     prof: Prof,
+    /// the desktop's window buttons (GNOME's button-layout), drawn in the title row
+    pub buttons: kn_ui::winframe::ButtonLayout,
+    /// when the title row was last pressed (a second press soon after maximizes)
+    pub title_press_at: f64,
+    /// the window's size for the mode last laid out (the window follows the mode's)
+    last_design: (f32, f32),
+    /// the window itself inside the shadow margin
+    pub win: Rect,
+    /// a resize by the user: when it happened, the size before it; once it has rested, the
+    /// window takes the calculator's shape for the side that moved (as the Mac's keeps its
+    /// proportions)
+    resize_rest: Option<(f64, egui::Vec2)>,
 }
 
 /// CALC_PROF=1: prints the CPU time of `update` (frames, mean, max) once a second.
@@ -266,6 +279,12 @@ impl App {
             s.set_theme(t);
         }
         let font_name = fonts::install(&cc.egui_ctx);
+        let buttons = kn_ui::winframe::ButtonLayout::from_desktop();
+        // the Mac's key press, measured on its Calculator: a damped spring to 1.047× (about
+        // 2.8 pt on a 60 pt key, scaled about the centre) that overshoots, peaks about 150 ms in
+        // and settles by about 350 ms
+        let press_spring = (1.047, 567.0, 23.0);
+        s.set_desk(Some(chrome::desk(&buttons)));
         if hooks.active() {
             // keeps the hooks stepping (a hidden window gets no frames otherwise); stops once
             // they're done, so the app idles at zero repaints
@@ -289,7 +308,11 @@ impl App {
             morph: Morph::default(),
             tool_glide: anim::Glide::default(),
             hist_t: 0.0,
-            press: anim::Press::default(),
+            press: {
+                let mut p = anim::Press::default();
+                p.spring = press_spring;
+                p
+            },
             eq: None,
             main_font: 80.0,
             font_tween: Tween::default(),
@@ -310,6 +333,11 @@ impl App {
             dirty: true,
             ctx: cc.egui_ctx.clone(),
             prof: Prof { on: std::env::var("CALC_PROF").is_ok_and(|v| v == "1"), ..Default::default() },
+            buttons,
+            title_press_at: -1.0,
+            last_design: (0.0, 0.0),
+            win: Rect::NOTHING,
+            resize_rest: None,
         }
     }
 
@@ -329,7 +357,8 @@ impl App {
             }
             "history" => {
                 let t = self.s.theme();
-                if self.lay.tablet && self.lay.w >= 820.0 && !t.family.classic() {
+                let desk_sidebar = !t.family.classic() && self.s.settings.mode != Mode::Notes;
+                if desk_sidebar || self.lay.tablet && self.lay.w >= 820.0 && !t.family.classic() {
                     self.s.settings.sidebar_open = !self.s.settings.sidebar_open;
                     self.s.save_settings();
                 } else {
@@ -417,6 +446,7 @@ impl App {
                 self.s.notes.delete(id);
                 self.s.save_notes();
             }
+            PopAct::DeleteHistory(id) => self.s.history_delete(&[id]),
         }
     }
 
@@ -580,12 +610,26 @@ impl App {
                         self.press_key("ac");
                     }
                 }
+                // the Mac's View menu: Ctrl+1 / 2 Basic, Scientific; Ctrl+Alt+C Convert,
+                // Ctrl+Alt+M Math Notes, Ctrl+Alt+S history (Control-Command-S on the Mac)
+                Event::Key { key, pressed: true, modifiers, .. } if modifiers.command && !typing && self.mac_shortcut(key, modifiers.alt) => {}
                 _ if typing || notes || self.ov.blocking() => {}
                 Event::Key { key: Key::Enter, pressed: true, .. } => self.press_key("eq"),
+                // Option-Minus: ±; Option-V: √ (the Mac's)
+                Event::Key { key: Key::Minus, pressed: true, modifiers, .. } if modifiers.alt => self.press_key("neg"),
+                Event::Key { key: Key::V, pressed: true, modifiers, .. } if modifiers.alt && !modifiers.command => self.press_key("sqrt"),
                 Event::Key { key: Key::Backspace | Key::Delete, pressed: true, .. } => self.press_key("back"),
                 Event::Text(t) => {
                     for ch in t.chars() {
-                        if let Some(k) = key_for_char(ch) {
+                        // the Mac's letters: C clears, E is ln and Shift-E is EE (Apple's
+                        // Calculator keyboard shortcuts)
+                        let mac = match ch {
+                            'c' | 'C' => Some("ac"),
+                            'e' => Some("ln"),
+                            'E' => Some("ee"),
+                            _ => None,
+                        };
+                        if let Some(k) = mac.or_else(|| key_for_char(ch)) {
                             self.press_key(k);
                         }
                     }
@@ -599,6 +643,27 @@ impl App {
         }
     }
 
+    /// The Mac's menu shortcuts (Command → Ctrl, Option → Alt). True when one was used.
+    fn mac_shortcut(&mut self, key: Key, alt: bool) -> bool {
+        match (key, alt) {
+            (Key::Num1, false) => self.set_mode(Mode::Basic),
+            (Key::Num2, false) => self.set_mode(Mode::Scientific),
+            (Key::C, true) => {
+                let on = !self.s.settings.convert;
+                self.set_convert(on);
+            }
+            (Key::M, true) => {
+                self.set_mode(Mode::Notes);
+                self.close_note();
+            }
+            (Key::S, true) => self.act("history"),
+            _ => return false,
+        }
+        self.dirty = true;
+        self.ctx.request_repaint();
+        true
+    }
+
     fn relayout(&mut self, size: egui::Vec2) {
         let resized = (size - self.size).length() > 0.5;
         // the session only changes in answer to input (or a hook, or the rates download), so
@@ -607,8 +672,18 @@ impl App {
             self.main_font = self.font_tween.at(self.now);
             return;
         }
-        self.s.set_size(size.x, size.y, Insets::default());
+        // laid out inside the shadow margin; Math Notes (the phones' layout) also below the
+        // title row with its window buttons
+        let m = chrome::margin();
+        let notes = self.s.settings.mode == Mode::Notes;
+        let top = m + if notes { DESK_TITLE - 12.0 } else { 0.0 };
+        self.s.set_size(size.x, size.y, Insets { top, bottom: m, left: m, right: m });
         let lay = self.s.layout();
+        if resized && self.size != egui::Vec2::ZERO && !notes {
+            let before = self.resize_rest.map(|r| r.1).unwrap_or(self.size);
+            self.resize_rest = Some((self.now, before));
+        }
+        self.follow_design(&lay, m);
         let sig = (lay.scientific, lay.landscape, lay.tablet, lay.sidebar.is_some(), lay.conv_top.is_some(), self.s.theme().id, self.s.settings.mode);
         let animate = !resized || sig != self.sig;
         self.morph.update(&lay, self.now, animate);
@@ -621,6 +696,63 @@ impl App {
         self.lay = lay;
         self.sig = sig;
         self.size = size;
+    }
+
+    /// Once a resize by the user has rested (a quarter second), the window takes the
+    /// calculator's proportions at the scale of the side that moved most, so the keys grow
+    /// and shrink with it instead of leaving empty bands.
+    fn settle_resize(&mut self) {
+        let Some((t, before)) = self.resize_rest else { return };
+        if self.now - t < 0.25 {
+            self.ctx.request_repaint_after(std::time::Duration::from_millis(60));
+            return;
+        }
+        self.resize_rest = None;
+        let maxed = self.ctx.input(|i| i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false));
+        if std::env::var_os("CALC_TRACE").is_some() {
+            eprintln!("trace: rest maxed {maxed} design {:?} hooks {}", self.lay.design, self.hooks.size.is_some());
+        }
+        let design = self.lay.design;
+        if maxed || design.0 <= 0.0 || self.s.settings.mode == Mode::Notes || self.hooks.size.is_some() {
+            return;
+        }
+        let m = chrome::margin();
+        let (w, h) = (self.size.x - 2.0 * m, self.size.y - 2.0 * m);
+        let side = if self.lay.sidebar.is_some() { DESK_SIDEBAR } else { 0.0 };
+        let (dw, dh) = (design.0 - side, design.1 - DESK_TITLE);
+        let moved_w = (self.size.x - before.x).abs() >= (self.size.y - before.y).abs();
+        let k = if moved_w { (w - side) / dw } else { (h - DESK_TITLE) / dh }.clamp(0.5, 4.0);
+        let (tw, th) = (dw * k + side, dh * k + DESK_TITLE);
+        if std::env::var_os("CALC_TRACE").is_some() {
+            eprintln!("trace: settle {w}x{h} -> {tw}x{th} (k {k}, by width {moved_w})");
+        }
+        if (tw - w).abs() > 1.0 || (th - h).abs() > 1.0 {
+            self.ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(tw + 2.0 * m, th + 2.0 * m)));
+        }
+    }
+
+    /// The window takes the size of the mode it shows, as the Mac's does (Basic 229 × 405,
+    /// Scientific 572 × 347, Convert taller, the history sidebar wider), at the scale the
+    /// user has given it by resizing.
+    fn follow_design(&mut self, lay: &Layout, m: f32) {
+        let design = if self.s.settings.mode == Mode::Notes { (380.0, 620.0) } else { lay.design };
+        if design == self.last_design || design.0 <= 0.0 {
+            return;
+        }
+        let first = self.last_design.0 <= 0.0;
+        // (the scale the keys had in the last mode; Math Notes keeps the user's own size)
+        let k = if first || self.s.settings.mode == Mode::Notes || self.last_design == (380.0, 620.0) { 1.0 } else { self.lay.desk_scale.clamp(0.5, 3.0) };
+        self.last_design = design;
+        if first && self.hooks.size.is_some() {
+            return;
+        }
+        let side = if self.s.settings.sidebar_open && self.s.settings.mode != Mode::Notes { DESK_SIDEBAR } else { 0.0 };
+        let w = (design.0 - side) * k + side;
+        let h = if self.s.settings.mode == Mode::Notes { design.1 } else { (design.1 - DESK_TITLE) * k + DESK_TITLE };
+        if self.ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+            return;
+        }
+        self.ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(w + 2.0 * m, h + 2.0 * m)));
     }
 
     fn visuals(&mut self, ctx: &egui::Context) {
@@ -647,7 +779,15 @@ impl App {
         let ctx = ui.ctx().clone();
         self.now = ctx.input(|i| i.time);
         let dt = ctx.input(|i| i.stable_dt).min(0.05);
-        let screen = ctx.content_rect();
+        let m = chrome::margin();
+        let screen = ctx.content_rect().shrink(m);
+        self.win = screen;
+        let corner = if m > 0.0 { kn_ui::winframe::RADIUS } else { 0.0 };
+        if m > 0.0 {
+            let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
+            kn_ui::winframe::paint_shadow(&ctx, screen, corner, focused, !self.s.theme().light);
+        }
+        chrome::edges(&ctx, screen);
         self.visuals(&ctx);
         self.hooks_step(&ctx);
         self.poll_rates(&ctx);
@@ -655,7 +795,9 @@ impl App {
         let tp = std::time::Instant::now();
         let input = ctx.input(|i| !i.events.is_empty() || i.pointer.any_down() || i.pointer.any_released());
         self.dirty |= input;
-        self.relayout(screen.size());
+        // (the layout's insets are the margin: it takes the whole drawing area)
+        self.relayout(ctx.content_rect().size());
+        self.settle_resize();
         // what this frame's input changes is laid out on the next frame
         self.dirty = input;
         if input {
@@ -682,7 +824,7 @@ impl App {
         let glass = t.family == Family::Modern26;
         let bg = if sheet_t > 0.0 && glass { Color32::BLACK } else { col(t.bg2) };
         egui::CentralPanel::no_frame().show(ui, |ui| {
-            ui.painter().rect_filled(screen, 0.0, bg);
+            ui.painter().rect_filled(screen, corner, bg);
         });
 
         // the calculator slides right under the history panel and shrinks behind a sheet
@@ -696,8 +838,12 @@ impl App {
         Area::new(Id::unique("calc")).order(Order::Middle).fixed_pos(screen.min).movable(false).constrain(false).show(&ctx, |ui| {
             ui.expand_to_include_rect(screen);
             let p = ui.painter().clone();
-            let corner = if scale < 1.0 { 38.0 * (1.0 - scale) / 0.06 } else { 0.0 };
+            let corner = if scale < 1.0 { (38.0 * (1.0 - scale) / 0.06).max(corner) } else { corner };
             draw::rrect(&p, screen, corner, col(t.bg), col(t.bg2));
+            // (the title row moves the window; the buttons and keys over it take their clicks)
+            if live {
+                chrome::drag_area(self, ui, screen);
+            }
             if self.s.settings.mode == Mode::Notes {
                 notes::ui(self, ui, live);
             } else {
@@ -717,6 +863,7 @@ impl App {
                 let c = a.center() + vec2(s * 0.3, -s * 0.3);
                 kn_ui::update::paint_dot(&p, c, col(t.bg));
             }
+            chrome::buttons(self, ui, screen, t.light);
         });
 
         if hist_t > 0.0 || sheet_t > 0.0 || menu_t > 0.0 {
@@ -820,7 +967,7 @@ impl App {
                     let sc = self.press.scale(&k.id);
                     look.rect = Rect::from_center_size(sh.rect.center(), sh.rect.size() * sc);
                     look.font *= sc;
-                    look.glow = ((sc - 1.0) / 0.06).clamp(0.0, 1.0);
+                    look.glow = ((sc - 1.0) / (self.press.spring.0 - 1.0).max(0.01)).clamp(0.0, 1.0);
                     look.press = self.press.mix(&k.id, now);
                 }
                 Press::Fade => look.press = self.press.mix(&k.id, now),
@@ -846,6 +993,12 @@ impl App {
                 let mut p2 = p.clone();
                 p2.multiply_opacity(1.0 - self.hist_t);
                 toolbar_button(&p2, &t, r, tb.icon, down);
+                continue;
+            }
+            // the Mac's sidebar toggle is a plain icon inside the open sidebar
+            if tb.id == "history" && self.s.desk().is_some() && self.lay.sidebar.is_some() {
+                let c = if t.light { Color32::from_gray(60) } else { Color32::from_gray(220) };
+                draw::icon(&p, "sidebar", Rect::from_center_size(r.center(), vec2(18.0, 18.0)), fade(c, if down { 0.5 } else { 1.0 }));
                 continue;
             }
             toolbar_button(&p, &t, r, tb.icon, down);
@@ -880,7 +1033,14 @@ impl App {
         let line = if main_size < main_size0 { draw::segs(&p, &self.disp.main, main_size, &main_f) } else { line };
         let base = if ds.boxed { d.center().y + main_size * 0.36 } else if ds.bg & 0xFF != 0 { d.bottom() - main_size * 0.2 } else { d.bottom() };
         let expr_size0 = self.lay.expr_font;
-        let expr_base = if ds.boxed { d.top() + expr_size0 * 1.15 } else { base - main_size * 0.86 };
+        let expr_base = if ds.boxed {
+            d.top() + expr_size0 * 1.15
+        } else if self.lay.expr_gap > 0.0 {
+            // (the Mac's: its own distance above the number)
+            base - self.lay.expr_gap
+        } else {
+            base - main_size * 0.86
+        };
         let text_c = col(ds.text);
         let expr_c = col(ds.expr);
         let now = self.now;
@@ -965,7 +1125,16 @@ pub fn toolbar_button(p: &egui::Painter, t: &Theme, r: Rect, icon: &str, down: b
     if t.glass_toolbar {
         let c = r.center();
         let rad = r.width().min(r.height()) / 2.0;
-        let (top, bot) = glass_fill(down);
+        // (the Mac's circles are darker than the window: #191D20 on #24292D)
+        let (top, bot) = if t.id == "mac26" {
+            if down {
+                (col(0x3A3F43FF), col(0x33383CFF))
+            } else {
+                (col(0x1C2023FF), col(0x181C1FFF))
+            }
+        } else {
+            glass_fill(down)
+        };
         draw::glass_shape(p, Rect::from_center_size(c, vec2(rad, rad) * 2.0), rad, top, bot);
         draw::icon(p, icon, Rect::from_center_size(c, vec2(rad, rad)), Color32::WHITE);
     } else {
@@ -978,6 +1147,11 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let t0 = self.prof.on.then(std::time::Instant::now);
         self.frame(ui);
+        let m = chrome::margin();
+        if m > 0.0 {
+            let r = ui.ctx().content_rect().shrink(m);
+            kn_ui::winframe::paint_outline(ui.ctx(), r, kn_ui::winframe::RADIUS, !self.s.theme().light);
+        }
         if let Some(t0) = t0 {
             let ms = t0.elapsed().as_secs_f64() * 1000.0;
             let whole = frame.info().cpu_usage.unwrap_or(0.0) * 1000.0;
@@ -990,6 +1164,7 @@ impl eframe::App for App {
     }
 
     fn clear_color(&self, _v: &egui::Visuals) -> [f32; 4] {
-        col(self.s.theme().bg).to_normalized_gamma_f32()
+        // (transparent: the window's shadow margin and rounded corners show the desktop)
+        [0.0; 4]
     }
 }

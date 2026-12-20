@@ -326,6 +326,11 @@ pub struct Cache {
 }
 
 impl Cache {
+    /// Forget every shaped paragraph (text written into a table cell: a table's cells shape
+    /// under its anchor paragraph's key, which their words don't change).
+    pub fn forget_pieces(&mut self) {
+        self.pieces.clear();
+    }
     /// Forget pieces not used by the last layout (call after each layout).
     pub fn sweep(&mut self) {
         let used = std::mem::take(&mut self.used);
@@ -515,6 +520,8 @@ fn columns_for(pages: &Pages, setup: &PageSetup, body: Option<&Body>) -> Vec<(f3
 pub fn layout(pages: &Pages, fonts: &mut Fonts, cache: &mut Cache, opts: &Options) -> Layout {
     // a Word document: Word's font stand-ins and line metrics (kept for drawing it too)
     fonts.word = pages.word_layout;
+    // (an empty list item shows its bullet, as in Pages and Word)
+    fonts.empty_list_labels = true;
     if cache.word != pages.word_layout {
         cache.pieces.clear();
         cache.tables.clear();
@@ -1885,6 +1892,10 @@ pub fn fit_table(k: &kn_format::KeyFile, fonts: &mut Fonts, cache: &mut Cache, i
         let mut h = std::collections::hash_map::DefaultHasher::new();
         (&t.cells, &t.row_heights.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), &t.col_widths.iter().map(|x| x.to_bits()).collect::<Vec<_>>()).hash(&mut h);
         format!("{:?}", t.cell_styles).hash(&mut h);
+        // (rich text cells: their words and runs, which typing changes)
+        for tb in t.rich.iter().flatten() {
+            (&tb.text, format!("{:?}", tb.paragraphs)).hash(&mut h);
+        }
         h.finish()
     };
     if let Some(r) = cache.tables.get(&(id, key)) {

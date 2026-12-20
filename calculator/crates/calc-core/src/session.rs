@@ -29,6 +29,10 @@ pub struct Settings {
     /// (missing from older settings files, so false there)
     #[serde(default)]
     pub braun_default: bool,
+    /// set once the desktop app has moved a calculator on the default look (Braun) to the
+    /// macOS one (Session::set_desk)
+    #[serde(default)]
+    pub mac_default: bool,
 }
 
 impl Default for Settings {
@@ -45,6 +49,7 @@ impl Default for Settings {
             haptics: true,
             sounds: false,
             braun_default: true,
+            mac_default: false,
         }
     }
 }
@@ -87,6 +92,7 @@ pub struct Session {
     pub rates: Rates,
     theme: Theme,
     size: (f32, f32, Insets),
+    desk: Option<layout::Desk>,
 }
 
 pub fn now() -> i64 {
@@ -129,7 +135,7 @@ impl Session {
             .filter(|r| r.updated >= Rates::builtin().updated)
             .unwrap_or_else(Rates::builtin);
         let theme = theme::theme(&settings.theme);
-        Session { dir, calc, settings, history, notes, rates, theme, size: (393.0, 852.0, Insets::default()) }
+        Session { dir, calc, settings, history, notes, rates, theme, size: (393.0, 852.0, Insets::default()), desk: None }
     }
 
     pub fn theme(&self) -> &Theme {
@@ -215,6 +221,25 @@ impl Session {
         self.size = (w, h, insets);
     }
 
+    /// The desktop app's window (its title row's window buttons). The first time, a calculator
+    /// still on the phones' default look (Braun) moves to the Mac's, the desktop's default.
+    pub fn set_desk(&mut self, d: Option<layout::Desk>) {
+        self.desk = d;
+        if d.is_some() && !self.settings.mac_default {
+            self.settings.mac_default = true;
+            // (the Mac opens with its history hidden; the phones' tablet sidebar was open)
+            self.settings.sidebar_open = false;
+            if self.settings.theme == "braun" {
+                self.set_theme("mac26");
+            }
+            self.save_settings();
+        }
+    }
+
+    pub fn desk(&self) -> Option<layout::Desk> {
+        self.desk
+    }
+
     pub fn layout(&mut self) -> Layout {
         let (w, h, insets) = self.size;
         let d = self.display();
@@ -228,6 +253,7 @@ impl Session {
             theme: &self.theme,
             disp: &d,
             decimal: self.settings.style.decimal(),
+            desk: self.desk,
         });
         self.calc.max_digits = l.max_digits;
         l

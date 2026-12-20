@@ -1121,6 +1121,9 @@ pub fn table(k: &KeyFile, info: &Msg) -> Option<TableData> {
                         if t.rich.is_empty() {
                             t.rich = vec![None; (rows * cols) as usize];
                         }
+                        // its words are the rich text's (typing changes those, not the stored
+                        // string: the cell's text, layouts keyed on it and copies follow them)
+                        t.cells[(r * cols + c) as usize] = tb.text.clone();
                         t.rich[(r * cols + c) as usize] = Some(tb);
                     }
                 }

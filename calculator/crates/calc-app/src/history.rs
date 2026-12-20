@@ -27,6 +27,10 @@ pub fn panel(app: &mut App, ui: &mut Ui, screen: Rect, t: f32, w: f32, push: f32
 }
 
 pub fn sidebar(app: &mut App, ui: &mut Ui, r: Rect, live: bool) {
+    if app.s.desk().is_some() {
+        mac_sidebar(app, ui, r, live);
+        return;
+    }
     let th = app.theme();
     let p = ui.painter().clone();
     // iPadOS 26: a floating rounded card
@@ -204,5 +208,155 @@ fn list(app: &mut App, ui: &mut Ui, r: Rect, sidebar: bool, live: bool) {
         if !sidebar {
             app.ov.history = false;
         }
+    }
+}
+
+/// The Mac's history sidebar (macOS 26, Apple's Calculator User Guide): a floating card with a
+/// hairline edge, Clear History (trash) and the sidebar toggle as plain icons in its header,
+/// "Today"-style group titles, rows of a grey expression over its result, the current row in
+/// the accent colour; a row swiped left shows round Copy and Delete buttons; right-click copies
+/// the expression or the result, or deletes.
+fn mac_sidebar(app: &mut App, ui: &mut Ui, r: Rect, live: bool) {
+    let th = app.theme();
+    let p = ui.painter().clone();
+    let rad = 16.0;
+    draw::rrect(&p, r, rad, col(th.panel), col(th.panel));
+    draw::rrect_stroke(&p, r, rad, 1.0, if th.light { Color32::from_black_alpha(20) } else { col(0x303841FF) });
+    let icon_c = if th.light { Color32::from_gray(60) } else { Color32::from_gray(220) };
+    let dim = col(th.panel_dim);
+    let text_c = col(th.panel_text);
+    let accent = col(th.accent);
+    // header: trash (Clear History) left of the toggle (the toggle is the engine's toolbar button)
+    let cy = r.top() + calc_core::layout::DESK_TITLE / 2.0 - 7.4;
+    let trash = Rect::from_center_size(pos2(r.right() - 57.5, cy), vec2(28.0, 28.0));
+    let groups = app.s.history_groups(app.utc);
+    let mut down = false;
+    if live && !groups.is_empty() {
+        let resp = ui.interact(trash, Id::unique("hist_trash"), Sense::click());
+        down = resp.is_pointer_button_down_on();
+        if resp.clicked() {
+            app.s.history_clear();
+            app.hist_current = None;
+        }
+    }
+    draw::icon(&p, "trash", Rect::from_center_size(trash.center(), vec2(17.0, 17.0)), fade(icon_c, if groups.is_empty() { 0.35 } else if down { 0.5 } else { 1.0 }));
+
+    let pad = 14.0;
+    let body = Rect::from_min_max(pos2(r.left(), r.top() + 40.0), pos2(r.right(), r.bottom() - 8.0));
+    if groups.is_empty() {
+        draw::text(&p, body.center(), Align2::CENTER_CENTER, "No History", fonts::ui(600, 13.0), dim);
+        return;
+    }
+    let mut load = None;
+    let mut delete = Vec::new();
+    let mut lui = ui.new_child(UiBuilder::new().max_rect(body));
+    lui.set_clip_rect(body.intersect(ui.clip_rect()));
+    egui::ScrollArea::vertical().id_salt("mac_hist").auto_shrink(false).show(&mut lui, |ui| {
+        let w = ui.available_width();
+        let x0 = ui.max_rect().left();
+        let mut first = true;
+        for g in &groups {
+            let (gr, _) = ui.allocate_exact_size(vec2(w, 30.0), Sense::hover());
+            draw::text(ui.painter(), pos2(x0 + pad - 1.0, gr.bottom() - 6.0), Align2::LEFT_BOTTOM, &g.title, fonts::ui(600, 11.0), dim);
+            for (i, row) in g.rows.iter().enumerate() {
+                let (rr, resp) = ui.allocate_exact_size(vec2(w, 54.0), Sense::click_and_drag());
+                let id = row.id;
+                let swiped = app.ov.hist_swiped == Some(id);
+                // (a row swiped left shows Copy and Delete: two 42 pt circles)
+                let off = ui.ctx().animate_value_with_time(Id::unique(("mac_hist_off", id)), if swiped { -108.0 } else { 0.0 }, 0.22);
+                let text = app.s.history_text(id);
+                if live {
+                    if resp.dragged() {
+                        if let Some(d) = resp.total_drag_delta() {
+                            if d.x < -30.0 {
+                                app.ov.hist_swiped = Some(id);
+                            } else if d.x > 20.0 && swiped {
+                                app.ov.hist_swiped = None;
+                            }
+                        }
+                    }
+                    if resp.clicked() {
+                        if app.ov.hist_swiped.is_some() {
+                            app.ov.hist_swiped = None;
+                        } else {
+                            load = Some(id);
+                        }
+                    }
+                    if resp.secondary_clicked() {
+                        let pos = resp.interact_pointer_pos().unwrap_or(rr.center());
+                        let mut items = Vec::new();
+                        if let Some(t) = &text {
+                            let (expr, result) = t.split_once('=').map(|(a, b)| (a.trim().to_string(), b.trim().to_string())).unwrap_or((t.clone(), row.result.clone()));
+                            items.push(("Copy Expression", PopAct::CopyText(expr)));
+                            items.push(("Copy Result", PopAct::CopyText(result)));
+                        }
+                        items.push(("Delete", PopAct::DeleteHistory(id)));
+                        app.ov.popup = Some(Popup { pos, items });
+                    }
+                }
+                if !ui.is_rect_visible(rr) {
+                    continue;
+                }
+                let p = ui.painter().clone();
+                if off < -0.5 {
+                    let k = (-off / 108.0).clamp(0.0, 1.0);
+                    let c1 = pos2(rr.right() - 79.0 + (1.0 - k) * 40.0, rr.center().y);
+                    let c2 = pos2(rr.right() - 30.0 + (1.0 - k) * 30.0, rr.center().y);
+                    for (c, fill, icon, act) in [(c1, 0x6E7174FF, "copy", 0), (c2, 0xFF3B30FF, "trash", 1)] {
+                        let cr = Rect::from_center_size(c, vec2(42.0, 42.0) * (0.6 + 0.4 * k));
+                        p.circle_filled(c, cr.width() / 2.0, fade(col(fill), k));
+                        draw::icon(&p, icon, Rect::from_center_size(c, vec2(18.0, 18.0)), fade(Color32::WHITE, k));
+                        if live && swiped && ui.interact(cr, Id::unique(("mac_hist_act", id, act)), Sense::click()).clicked() {
+                            if act == 0 {
+                                if let Some(t) = &text {
+                                    ui.ctx().copy_text(t.clone());
+                                }
+                                app.ov.hist_swiped = None;
+                            } else {
+                                delete.push(id);
+                            }
+                        }
+                    }
+                }
+                let rr2 = rr.translate(vec2(off, 0.0));
+                let current = app.hist_current == Some(id) || app.hist_current.is_none() && app.disp.is_result && first;
+                first = false;
+                let card = rr2.shrink2(vec2(7.0, 1.0));
+                if current || swiped {
+                    draw::rrect(&p, card, 9.0, accent, accent);
+                } else if resp.is_pointer_button_down_on() && !resp.dragged() {
+                    draw::rrect(&p, card, 9.0, Color32::from_white_alpha(16), Color32::from_white_alpha(16));
+                }
+                let x = rr2.left() + pad + 2.0;
+                let (ec, rc) = if current || swiped { (fade(Color32::WHITE, 0.8), Color32::WHITE) } else { (dim, text_c) };
+                let face = th.font;
+                let f = move |w: u16, _s: f32| move |sz: f32| fonts::font(if face == "chicago" { face } else { "system" }, w, sz);
+                match &row.conv {
+                    Some((a, b)) => {
+                        draw::text(&p, pos2(x, rr2.top() + 23.0), Align2::LEFT_BOTTOM, a, fonts::ui(400, 11.0), ec);
+                        draw::text(&p, pos2(x, rr2.top() + 40.0), Align2::LEFT_BOTTOM, b, fonts::ui(600, 12.5), rc);
+                    }
+                    None => {
+                        let l = draw::segs(&p, &row.expr, 11.0, &f(400, 1.0));
+                        let k = draw::fit(l.width, 11.0, card.width() - 18.0);
+                        let l = if k < 11.0 { draw::segs(&p, &row.expr, k, &f(400, 1.0)) } else { l };
+                        l.paint(&p, x, rr2.top() + 21.0, ec);
+                        let l = draw::segs(&p, &[calc_core::calc::Seg { t: row.result.clone(), sup: false }], 12.5, &f(600, 1.0));
+                        l.paint(&p, x, rr2.top() + 37.0, rc);
+                    }
+                }
+                if i + 1 < g.rows.len() && !current {
+                    p.line_segment([pos2(rr.left() + pad, rr.bottom() - 0.5), pos2(rr.right() - pad, rr.bottom() - 0.5)], Stroke::new(1.0, col(th.separator)));
+                }
+            }
+        }
+    });
+    if !delete.is_empty() {
+        app.s.history_delete(&delete);
+        app.ov.hist_swiped = None;
+    }
+    if let Some(id) = load {
+        app.s.history_load(id);
+        app.hist_current = Some(id);
     }
 }

@@ -290,182 +290,19 @@ fn cond_highlight(app: &mut App, ui: &mut egui::Ui) {
 /// typeface, size, bold / italic / underline / strikethrough, colour), Alignment (left, centre,
 /// right, justify, auto; top, middle, bottom) and Wrap Text in Cell.
 fn cell_text(app: &mut App, ui: &mut egui::Ui, sel: crate::app::Sel) {
-    use nm_core::kn_model::format::TextProp;
-    use nm_core::kn_model::tablecells::CellAlign;
-    use nm_core::kn_model::{Align, VAlign};
-    use kn_ui::theme;
     let t = sel.table;
     let Some(st) = app.table(t).and_then(|(_, td)| td.cell_styles.get((sel.cursor.0 * td.cols + sel.cursor.1) as usize).cloned()) else { return };
     let run = st.text.clone();
     // every selected range, rows by the model's rows (categories show them in another order)
     let blocks = app.sel_blocks(sel);
-    let mut props: Vec<(&str, TextProp)> = Vec::new();
-    let mut align: Option<CellAlign> = None;
-    let mut valign: Option<VAlign> = None;
-    let mut wrap: Option<bool> = None;
-
-    let mut pad: Option<[f32; 4]> = None;
-    let para = st.para.clone();
-    // Style | Layout (Numbers' Text inspector)
-    let key = ui.scope_id().with("cell-text-subtab");
-    let mut sub = ui.data(|m| m.get_temp::<usize>(key)).unwrap_or(0);
-    ui.add_space(4.0);
-    crate::objinsp::seg_small(ui, &["Style", "Layout"], &mut sub);
-    ui.data_mut(|m| m.insert_temp(key, sub));
-    let pt_row = |ui: &mut egui::Ui, label: &str, v: f32, range: std::ops::RangeInclusive<f64>| -> Option<f32> {
-        let mut out = None;
-        ui.horizontal(|ui| {
-            ui.label(label);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let mut x = f64::from(v);
-                if theme::stepper(ui, &mut x, 1.0, range, " pt", 0) {
-                    out = Some(x.round() as f32);
-                }
-            });
-        });
-        out
-    };
-    if sub == 1 {
-        // Layout: Text Inset, Indents
-        crate::objinsp::section(ui, "Text Inset");
-        if let Some(v) = pt_row(ui, "All Sides", st.padding[0], 0.0..=200.0) {
-            pad = Some([v; 4]);
-        }
-        crate::objinsp::section(ui, "Indents");
-        // First, Left, Right: three fields in one row, each named underneath (the Mac's)
-        let (mut a, mut b, mut c) = (para.first_line_indent as f64, para.left_indent as f64, para.right_indent as f64);
-        let ch = kn_ui::theme::captioned_steppers(ui, None, &mut [("First", &mut a, -500.0..=500.0), ("Left", &mut b, 0.0..=500.0), ("Right", &mut c, 0.0..=500.0)], " pt");
-        if ch[0] {
-            props.push(("First Line Indent", TextProp::FirstIndent(a as f32)));
-        }
-        if ch[1] {
-            props.push(("Left Indent", TextProp::LeftIndent(b as f32)));
-        }
-        if ch[2] {
-            props.push(("Right Indent", TextProp::RightIndent(c as f32)));
-        }
-    } else {
-        crate::objinsp::section(ui, "Font");
-        let family = kn_render::fonts::parse_ps_name(&run.font_name).0;
-        if app.font_names.is_none() {
-            app.font_names = Some(crate::editing::font_names(app));
-        }
-        let fonts = app.font_names.clone().unwrap_or_default();
-        if let Some(f) = theme::font_combo(ui, "cell-font", &family, &fonts, ui.available_width()) {
-            props.push(("Font", TextProp::Font(f.replace(' ', ""))));
-        }
-        ui.horizontal(|ui| {
-            let typeface = match (run.bold, run.italic) {
-                (true, true) => "Bold Italic",
-                (true, false) => "Bold",
-                (false, true) => "Italic",
-                _ => "Regular",
-            };
-            theme::combo("cell-typeface").selected_text(typeface).width(kn_ui::theme::left_of_stepper(ui)).show_ui(ui, |ui| {
-                for (n, bo, it) in [("Regular", false, false), ("Italic", false, true), ("Bold", true, false), ("Bold Italic", true, true)] {
-                    if ui.selectable_label(n == typeface, n).clicked() && n != typeface {
-                        if bo != run.bold {
-                            props.push(("Bold", TextProp::Bold(bo)));
-                        }
-                        if it != run.italic {
-                            props.push(("Italic", TextProp::Italic(it)));
-                        }
-                    }
-                }
-            });
-            let mut size = run.size as f64;
-            if theme::stepper(ui, &mut size, 1.0, 1.0..=1000.0, " pt", 0) {
-                props.push(("Font Size", TextProp::Size(size.round() as f32)));
-            }
-        });
-        // B I U S, then the ⚙ advanced options (Numbers' Font row)
-        ui.horizontal(|ui| {
-            let w = ui.available_width();
-            ui.allocate_ui(egui::vec2(w - kn_ui::theme::STEPPER_W - ui.spacing().item_spacing.x, kn_ui::theme::CONTROL_H), |ui| {
-                if let Some(c) = crate::objinsp::bius(ui, "cell-bius", &run) {
-                    props.push(c);
-                }
-            });
-            crate::objinsp::font_gear(ui, &run, &mut props);
-        });
-        ui.horizontal(|ui| {
-            ui.label("Text Color");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(c) = crate::objinsp::color_button(ui, run.color) {
-                    props.push(("Text Color", TextProp::Color(c)));
-                }
-            });
-        });
-
-        crate::objinsp::section(ui, "Alignment");
-        // left, centre, right, justify, Auto-Align (Numbers' icon row)
-        let hcur = match st.align {
-            Align::Left => 0,
-            Align::Center => 1,
-            Align::Right => 2,
-            Align::Justify => 3,
-            Align::Natural => 4,
-        };
-        let tips = ["Align Left", "Center", "Align Right", "Justify", "Auto-Align Text"];
-        let before = ui.cursor().min;
-        if let Some(i) = crate::objinsp::icon_segments(ui, "cell-align", 5, Some(hcur), crate::objinsp::align_icon) {
-            if i != hcur {
-                align = Some([CellAlign::Left, CellAlign::Center, CellAlign::Right, CellAlign::Justify, CellAlign::Auto][i]);
-            }
-        }
-        // tooltips for the icons
-        let row = egui::Rect::from_min_size(before, egui::vec2(ui.available_width(), kn_ui::theme::CONTROL_H));
-        if let Some(p) = ui.ctx().pointer_hover_pos().filter(|p| row.contains(*p)) {
-            let k = (((p.x - row.min.x) / (row.width() / 5.0)) as usize).min(4);
-            egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), ui.scope_id().with("cell-align-tip"), egui::PopupAnchor::Pointer).gap(12.0).show(|ui| {
-                ui.label(tips[k]);
-            });
-        }
-        ui.add_space(6.0);
-        let vcur = match st.valign {
-            VAlign::Top => 0,
-            VAlign::Middle => 1,
-            VAlign::Bottom => 2,
-        };
-        if let Some(i) = crate::objinsp::icon_segments(ui, "cell-valign", 3, Some(vcur), crate::objinsp::valign_icon) {
-            if i != vcur {
-                valign = Some([VAlign::Top, VAlign::Middle, VAlign::Bottom][i]);
-            }
-        }
-        ui.add_space(6.0);
-        let mut w = st.wrap;
-        if theme::checkbox(ui, &mut w, "Wrap text in cell").changed() {
-            wrap = Some(w);
-        }
-        // indent: decrease / increase (a tab stop's worth each)
-        ui.add_space(6.0);
-        if let Some(i) = crate::objinsp::icon_segments(ui, "cell-indent", 2, None, crate::objinsp::indent_icon) {
-            let v = if i == 0 { (para.left_indent - 36.0).max(0.0) } else { para.left_indent + 36.0 };
-            props.push((if i == 0 { "Decrease Indent" } else { "Increase Indent" }, TextProp::LeftIndent(v)));
-        }
-        // Spacing: line spacing (lines), before and after paragraphs
-        if theme::disclosure(ui, "cell-spacing", "Spacing", None) {
-            let amount = match para.line_spacing {
-                nm_core::kn_model::LineSpacing::Relative(a) => a,
-                _ => 1.0,
-            };
-            ui.horizontal(|ui| {
-                ui.label("Lines");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let mut v = f64::from(amount);
-                    if theme::stepper(ui, &mut v, 0.1, 0.5..=10.0, "", 1) {
-                        props.push(("Line Spacing", TextProp::LineSpacing(v as f32)));
-                    }
-                });
-            });
-            if let Some(v) = pt_row(ui, "Before Paragraph", para.space_before, 0.0..=500.0) {
-                props.push(("Space Before", TextProp::SpaceBefore(v)));
-            }
-            if let Some(v) = pt_row(ui, "After Paragraph", para.space_after, 0.0..=500.0) {
-                props.push(("Space After", TextProp::SpaceAfter(v)));
-            }
-        }
+    // the suite's cell Text panel (kn_ui::celltext), the same in Keydeck and Letters
+    let family = kn_render::fonts::parse_ps_name(&run.font_name).0;
+    if app.font_names.is_none() {
+        app.font_names = Some(crate::editing::font_names(app));
     }
+    let fonts = app.font_names.clone().unwrap_or_default();
+    let ch = kn_ui::celltext::panel(ui, &st, &run, &family, &fonts, |f| f.replace(' ', ""));
+    let (props, align, valign, wrap, pad) = (ch.props, ch.align, ch.valign, ch.wrap, ch.pad);
 
     // apply (each as Numbers names the step)
     if props.is_empty() && align.is_none() && valign.is_none() && wrap.is_none() && pad.is_none() {

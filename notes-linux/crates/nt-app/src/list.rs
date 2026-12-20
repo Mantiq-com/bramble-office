@@ -194,8 +194,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     // the folder: a small folder icon and its name, under the date
                     if let Some(f) = app.folder(&n.folder) {
                         // (the same 15 pt below the date line as that is below the title)
-                        draw(&p, Rect::from_center_size(pos2(tx + 6.0, r.min.y + 53.5), vec2(13.0, 13.0)), Glyph::Folder, look::text_dim());
-                        p.text(pos2(tx + 16.0, r.min.y + 58.0), Align2::LEFT_BOTTOM, f.name.clone(), look::regular(12.0), look::text_dim());
+                        let name = p.layout_no_wrap(f.name.clone(), look::regular(12.0), look::text_dim());
+                        let top = r.min.y + 58.0 - name.size().y;
+                        // the icon centred on the name's letters (its ascent minus half the cap
+                        // height), not on the line box, which reaches down for descenders
+                        // (a glyph's pos is on the baseline; cap height about 0.72 em)
+                        let baseline = name.rows.first().and_then(|row| row.glyphs.first()).map_or(name.size().y * 0.78, |g| g.pos.y);
+                        let mid = top + baseline - 12.0 * 0.36;
+                        draw(&p, Rect::from_center_size(pos2(tx + 6.0, mid), vec2(13.0, 13.0)), Glyph::Folder, look::text_dim());
+                        p.galley(pos2(tx + 16.0, top), name, look::text_dim());
                     }
                 }
                 if n.locked {

@@ -57,6 +57,11 @@ pub struct WindowState {
     /// The connection to Wayland server.
     pub connection: Connection,
 
+    /// This window's own shadow margin in effect (keynote-linux patch): each window keeps its own,
+    /// and the event loop publishes it while that window's events are handled, so one window's
+    /// frame (a second, unmaximized window) never sets another's (a maximized main window).
+    pub active_margin: u32,
+
     /// The `Shm` to set cursor.
     pub shm: WlShm,
 
@@ -188,6 +193,7 @@ impl WindowState {
             blur_manager: winit_state.kwin_blur_manager.clone(),
             compositor,
             connection,
+            active_margin: 0,
             csd_fails: false,
             cursor_grab_mode: GrabState::new(),
             selected_cursor: Default::default(),
@@ -724,6 +730,7 @@ impl WindowState {
         // Set the window geometry (inside the shadow margin of an app-drawn frame).
         let m = self.shadow_margin(self.last_configure.as_ref());
         let m = if outer_size.width > 2 * m + 16 && outer_size.height > 2 * m + 16 { m } else { 0 };
+        self.active_margin = m;
         super::super::ACTIVE_SHADOW_MARGIN.store(m, std::sync::atomic::Ordering::Relaxed);
         self.window.xdg_surface().set_window_geometry(
             x + m as i32,

@@ -91,6 +91,7 @@ pub fn preview(p: &egui::Painter, th: &Theme, r: Rect) {
         theme: th,
         disp: &d,
         decimal: '.',
+        desk: None,
     });
     let s = r.width() / 390.0;
     let map = |q: calc_core::layout::Rect| Rect::from_min_size(r.min + vec2(q.x, q.y) * s, vec2(q.w, q.h) * s);

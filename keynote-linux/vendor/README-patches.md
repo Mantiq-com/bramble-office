@@ -33,3 +33,4 @@ calloop source (no blocking) and sends one `WindowEvent::DroppedFile` per `file:
 X11; a drag that leaves sends `HoveredFileCancelled`. Check with `WAYLAND_DEBUG=1`:
 `wl_data_device_manager.get_data_device` after the pointer, and `wl_data_offer.accept(…,
 "text/uri-list")` on enter.
+- Shadow margin is now per window (WindowState.active_margin), published to ACTIVE_SHADOW_MARGIN when that window's RedrawRequested is dispatched, so a second window (e.g. Post's pop-out composer) no longer changes the main window's frame or maximized state. (2026-12-06)
