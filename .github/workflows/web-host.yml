@@ -1,4 +1,5 @@
-# Publishes the browser bundles of each upstream release as `web-<upstream tag>`.
+# Publishes the browser bundles of each upstream release, with the fork's patches applied, as
+# `web-<upstream tag>-r<revision>`.
 name: Browser host bundles
 
 on:
@@ -21,6 +22,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   UPSTREAM_REPOSITORY: bramble-apps/bramble-office
+  # Raise when patches/ or the build tools change, so the next run publishes a new release.
+  BUNDLE_REVISION: "2"
 
 jobs:
   resolve:
@@ -43,7 +46,7 @@ jobs:
             echo "error: unexpected upstream tag '${tag}'" >&2
             exit 1
           fi
-          release="web-${tag}"
+          release="web-${tag}-r${BUNDLE_REVISION}"
           # Never rebuild a published release: consumers pin its checksums.
           if gh release view "${release}" --repo "${GITHUB_REPOSITORY}" > /dev/null 2>&1; then
             echo "Release ${release} already exists; nothing to build."
@@ -75,6 +78,24 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: host
+      # A patch upstream already contains is skipped; one that applies neither way fails the run.
+      - name: Apply the fork's patches
+        run: |
+          : > "${RUNNER_TEMP}/patches.txt"
+          for patch in host/patches/*.patch; do
+            [ -e "${patch}" ] || continue
+            name="$(basename "${patch}")"
+            if git apply --check "${patch}"; then
+              git apply "${patch}"
+              echo "- ${name}" >> "${RUNNER_TEMP}/patches.txt"
+              echo "Applied ${name}"
+            elif git apply --reverse --check "${patch}"; then
+              echo "Skipped ${name}: ${UPSTREAM_TAG} already contains it"
+            else
+              echo "error: ${name} does not apply to ${UPSTREAM_TAG}" >&2
+              exit 1
+            fi
+          done
       # Stable rustc with Ubuntu's Binaryen 108 builds bundles that crash on start-up.
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -108,6 +129,11 @@ jobs:
           ./tools/build-web.sh --package-tag "${RELEASE_TAG}"
       - name: Check the externref table export
         run: ./host/tools/check-externref-export.sh dist/web/*/*.wasm
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check that each app starts
+        run: node host/tools/check-web-startup.mjs dist/web
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -118,11 +144,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           upstream_commit="$(git rev-parse HEAD)"
+          {
+            echo "WebAssembly browser host bundles built from ${UPSTREAM_REPOSITORY} ${UPSTREAM_TAG} (commit ${upstream_commit}) with nightly-2026-12-10 and Binaryen version_134.a."
+            if [ -s "${RUNNER_TEMP}/patches.txt" ]; then
+              echo
+              echo "Patches applied:"
+              cat "${RUNNER_TEMP}/patches.txt"
+            fi
+          } > "${RUNNER_TEMP}/notes.md"
           gh release create "${RELEASE_TAG}" \
             --repo "${GITHUB_REPOSITORY}" \
             --target "${GITHUB_SHA}" \
             --title "${RELEASE_TAG}" \
-            --notes "WebAssembly browser host bundles built from ${UPSTREAM_REPOSITORY} ${UPSTREAM_TAG} (commit ${upstream_commit}) with nightly-2026-12-10 and Binaryen version_134.a." \
+            --notes-file "${RUNNER_TEMP}/notes.md" \
             "dist/keydeck-web-${RELEASE_TAG}.tar.gz" \
             "dist/values-web-${RELEASE_TAG}.tar.gz" \
             "dist/letters-web-${RELEASE_TAG}.tar.gz"

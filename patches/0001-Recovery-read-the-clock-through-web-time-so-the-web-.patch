@@ -1,0 +1,49 @@
+From 3c0369b839b316a3471f901f44234a3077c549b0 Mon Sep 17 00:00:00 2001
+From: Adrian Covaci <26554899+adrianncovaci@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 15:36:00 +0400
+Subject: [PATCH] Recovery: read the clock through web-time so the web builds
+ start
+
+The crash protection added in 917ce0e reads std::time::Instant in
+kn_ui::recovery and pg-app's recovery. On wasm32-unknown-unknown the
+standard library has no clock, so Instant::now() panics with "time not
+implemented on this platform" on the first frame, and Keydeck, Values
+and Letters stop before they answer the host. Every release since
+v0.6.5 is affected.
+
+web_time::Instant is std's Instant on native targets and the browser's
+performance clock on the web, as the rest of the apps already use.
+---
+ keynote-linux/crates/kn-ui/src/recovery.rs | 2 +-
+ pages-linux/crates/pg-app/src/recovery.rs  | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/keynote-linux/crates/kn-ui/src/recovery.rs b/keynote-linux/crates/kn-ui/src/recovery.rs
+index 8407de4..d7e760f 100644
+--- a/keynote-linux/crates/kn-ui/src/recovery.rs
++++ b/keynote-linux/crates/kn-ui/src/recovery.rs
+@@ -9,7 +9,7 @@
+ 
+ use std::collections::HashMap;
+ use std::path::{Path, PathBuf};
+-use std::time::{Duration, Instant};
++use web_time::{Duration, Instant};
+ 
+ /// Quiet for this long after a change: the recovery copy is written.
+ pub const IDLE: Duration = Duration::from_secs(2);
+diff --git a/pages-linux/crates/pg-app/src/recovery.rs b/pages-linux/crates/pg-app/src/recovery.rs
+index 7610157..369e9b4 100644
+--- a/pages-linux/crates/pg-app/src/recovery.rs
++++ b/pages-linux/crates/pg-app/src/recovery.rs
+@@ -10,7 +10,7 @@
+ //! - An error inside a frame doesn't close the window: the copy is written at once.
+ 
+ use std::collections::HashMap;
+-use std::time::{Duration, Instant};
++use web_time::{Duration, Instant};
+ 
+ use kn_ui::recovery as rec;
+ 
+-- 
+2.56.1
+
