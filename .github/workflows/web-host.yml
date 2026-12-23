@@ -1,0 +1,128 @@
+# Publishes the browser bundles of each upstream release as `web-<upstream tag>`.
+name: Browser host bundles
+
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: "Upstream release to build, e.g. v0.6.8 (empty: the latest)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-host
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  UPSTREAM_REPOSITORY: bramble-apps/bramble-office
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    outputs:
+      upstream_tag: ${{ steps.resolve.outputs.upstream_tag }}
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
+      build: ${{ steps.resolve.outputs.build }}
+    steps:
+      - id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.upstream_tag }}
+        run: |
+          tag="${INPUT_TAG}"
+          if [ -z "${tag}" ]; then
+            tag="$(gh release view --repo "${UPSTREAM_REPOSITORY}" --json tagName --jq .tagName)"
+          fi
+          if ! [[ "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "error: unexpected upstream tag '${tag}'" >&2
+            exit 1
+          fi
+          release="web-${tag}"
+          # Never rebuild a published release: consumers pin its checksums.
+          if gh release view "${release}" --repo "${GITHUB_REPOSITORY}" > /dev/null 2>&1; then
+            echo "Release ${release} already exists; nothing to build."
+            build=false
+          else
+            build=true
+          fi
+          {
+            echo "upstream_tag=${tag}"
+            echo "release_tag=${release}"
+            echo "build=${build}"
+          } >> "${GITHUB_OUTPUT}"
+
+  bundle:
+    needs: resolve
+    if: needs.resolve.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    env:
+      UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag }}
+      RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UPSTREAM_REPOSITORY }}
+          ref: ${{ needs.resolve.outputs.upstream_tag }}
+      - uses: actions/checkout@v4
+        with:
+          path: host
+      # Stable rustc with Ubuntu's Binaryen 108 builds bundles that crash on start-up.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-10
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: web-host
+          workspaces: |
+            keynote-linux
+            numbers-linux
+            pages-linux
+      - name: WebAssembly tools
+        uses: taiki-e/install-action@v2
+        with:
+          tool: trunk@0.22.2,wasm-bindgen-cli@0.2.129,wasm-tools
+      - name: Binaryen
+        env:
+          BINARYEN_VERSION: version_134.a
+          BINARYEN_SHA256: 1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd
+        run: |
+          archive="binaryen-${BINARYEN_VERSION}-x86_64-linux.tar.gz"
+          curl --fail --location --silent --show-error --output "${RUNNER_TEMP}/${archive}" \
+            "https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_VERSION}/${archive}"
+          echo "${BINARYEN_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check
+          tar --extract --gzip --file "${RUNNER_TEMP}/${archive}" --directory "${RUNNER_TEMP}"
+          echo "${RUNNER_TEMP}/binaryen-${BINARYEN_VERSION}/bin" >> "${GITHUB_PATH}"
+      - name: Build and package host bundles
+        run: |
+          wasm-opt --version
+          ./tools/build-web.sh --package-tag "${RELEASE_TAG}"
+      - name: Check the externref table export
+        run: ./host/tools/check-externref-export.sh dist/web/*/*.wasm
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-host-bundles
+          path: dist/*-web-*.tar.gz
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          upstream_commit="$(git rev-parse HEAD)"
+          gh release create "${RELEASE_TAG}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --target "${GITHUB_SHA}" \
+            --title "${RELEASE_TAG}" \
+            --notes "WebAssembly browser host bundles built from ${UPSTREAM_REPOSITORY} ${UPSTREAM_TAG} (commit ${upstream_commit}) with nightly-2026-12-10 and Binaryen version_134.a." \
+            "dist/keydeck-web-${RELEASE_TAG}.tar.gz" \
+            "dist/values-web-${RELEASE_TAG}.tar.gz" \
+            "dist/letters-web-${RELEASE_TAG}.tar.gz"
