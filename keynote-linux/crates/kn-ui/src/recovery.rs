@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 /// Quiet for this long after a change: the recovery copy is written.
 pub const IDLE: Duration = Duration::from_secs(2);

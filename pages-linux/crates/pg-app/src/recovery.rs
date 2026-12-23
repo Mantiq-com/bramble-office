@@ -10,7 +10,7 @@
 //! - An error inside a frame doesn't close the window: the copy is written at once.
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use kn_ui::recovery as rec;
 
